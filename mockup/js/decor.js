@@ -437,8 +437,8 @@ G.paintWorld = (lv) => {
     let len = 0;
     while (len < 900 && !solid(Math.floor((sx + dx * len) / C), Math.floor((sy + dy * len) / C))) len += 4;
     shafts.push({ x: sx, y: sy - 4, w: (ex - cx) * C + 6, len: len + 10, dust: [] });
-    lights.push({ x: sx + dx * len, y: sy + dy * len - 12, r: 110, c: sun.color, i: 0.9 });
-    lights.push({ x: sx, y: sy + 8, r: 90, c: [255, 214, 150], i: 0.8 });
+    lights.push({ x: sx + dx * len, y: sy + dy * len - 12, r: 110, c: sun.color, i: 0.9, shaft: 1 });
+    lights.push({ x: sx, y: sy + 8, r: 90, c: [255, 214, 150], i: 0.8, shaft: 1 });
   }
 
   // Ground-mist runs: floors at least 4 cells long.

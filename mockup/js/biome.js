@@ -33,6 +33,17 @@ G.BIOMES = {
     hero: { body: [232, 226, 212], shade: [130, 128, 124], scarf: [214, 70, 52] },
   },
 };
+// Tileset preview: the Gemini sewer tiles keep their own colours, so this biome only sets the
+// atmosphere around them (fog, parallax, ambient light) in the tileset's purple-brown and amber.
+G.BIOMES.sewer = Object.assign({}, G.BIOMES.salt, {
+  name: 'Rot Cistern',
+  backdrop: [[0, '#0a0609'], [0.3, '#1b1118'], [0.55, '#2c1e25'], [0.8, '#44313a'], [1, '#6e5a54']],
+  sky: ['#090508', '#170e14', '#271a1f', '#3a2a2c'],
+  ambient: [0.6, 0.54, 0.56],
+  sun: { color: [255, 180, 92], angle: 0.36 },
+  mist: [150, 128, 84],
+  fogTop: [10, 6, 10], fogBottom: [96, 74, 58],
+});
 G.biome = G.BIOMES.salt;
 G.buildRamps = b => {
   const luts = [];

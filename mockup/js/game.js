@@ -16,6 +16,11 @@ G.game = {
     G.fx.reset();
   },
   areaOf(b) {
+    if (G.look === 'tiles') {
+      if (b.y >= 35) return ['Amber Sump', 'where the rot pools'];
+      if (b.x >= 48) return ['The Outflow', 'mind the archers'];
+      return ['Rot Cistern', 'tileset preview'];
+    }
     if (b.y >= 35) return ['Brine Cistern', 'where the salt is boiled'];
     if (b.x >= 48) return ['The Arcade', 'mind the archers'];
     return ['Salt Cellars', 'test level'];

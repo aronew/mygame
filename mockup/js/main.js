@@ -25,13 +25,33 @@
     const dpr = Math.min(window.devicePixelRatio || 1, 2, 3840 / cw);
     cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
   };
+  // Art looks: 'painted' (code-painted Salt Cellars) or 'tiles' (the Gemini sewer tileset).
+  const bdCache = {};
+  const backdrop = () => { const k = G.look + ':' + G.W; return bdCache[k] || (bdCache[k] = G.buildBackdrop(G.lv)); };
+  const pickLook = data => {
+    if (location.hash === '#sewer') return 'tiles';
+    if (data && (data.look === 'tiles' || data.look === 'painted')) return data.look;
+    try { return localStorage.getItem('saltcellars.look') === 'tiles' ? 'tiles' : 'painted'; } catch (e) { return 'painted'; }
+  };
+  const applyLook = look => {
+    if (look === 'tiles' && !G.TILESET.terrain) look = 'painted';
+    if (look === 'tiles' && !G.worlds.tiles) {
+      try { G.worlds.tiles = G.tileWorld(G.lv, G.worlds.painted); } catch (err) { console.warn('tileset look unavailable: ' + err.message); look = 'painted'; }
+    }
+    G.look = look; G.biome = look === 'tiles' ? G.BIOMES.sewer : G.BIOMES.salt; G.world = G.worlds[look];
+    G.backdrop = backdrop(); G.R.init(cv);
+    const b = document.getElementById('b-look'); if (b) b.textContent = look === 'tiles' ? 'Art: your tileset' : 'Art: painted';
+    try { localStorage.setItem('saltcellars.look', look); } catch (e) { /* storage may be off */ }
+    try { history.replaceState(null, '', look === 'tiles' ? '#sewer' : location.pathname + location.search); } catch (e) { /* not allowed here */ }
+  };
+  const toggleLook = () => applyLook(G.look === 'tiles' ? 'painted' : 'tiles');
   // Rebuild what depends on the view size after the camera width changes.
   let viewT = 0;
   const rebuildView = () => {
     clearTimeout(viewT);
     viewT = setTimeout(() => {
       if (G.W === Math.round(G.tune.view) * G.CELL) return;
-      G.setView(G.tune.view); G.backdrop = G.buildBackdrop(G.lv); G.R.init(cv); G.game.snapCam(); fit();
+      G.setView(G.tune.view); G.backdrop = backdrop(); G.R.init(cv); G.game.snapCam(); fit();
     }, 120);
   };
 
@@ -62,6 +82,7 @@
     if (!G.started) { begin(); return; }
     if (code === 'KeyR') restart();
     else if (code === 'KeyT' || code === 'Backquote') toggleTune();
+    else if (code === 'KeyG') toggleLook();
     else if (code === 'KeyP' || code === 'Escape') G.game.paused = !G.game.paused;
     else if (code === 'KeyM') { G.audio.on = !G.audio.on; document.getElementById('b-sound').textContent = G.audio.on ? 'Sound on' : 'Sound off'; }
   };
@@ -71,9 +92,8 @@
     requestAnimationFrame(() => setTimeout(() => {
       const t0 = performance.now();
       G.lv = G.buildLevel();
-      G.world = G.paintWorld(G.lv);
-      G.backdrop = G.buildBackdrop(G.lv);
-      G.R.init(cv);
+      G.worlds = { painted: G.paintWorld(G.lv) };
+      applyLook(pickLook(data));
       G.game.init();
       if (data && data.hero && typeof data.hero.x === 'number') { G.game.hero.spawn(data.hero.x, data.hero.y); G.game.waystone.lit = !!data.lit; G.game.snapCam(); }
       G.bootMs = Math.round(performance.now() - t0);
@@ -85,13 +105,14 @@
       stage.addEventListener('pointerdown', () => begin());
       document.getElementById('b-restart').onclick = restart;
       document.getElementById('b-tune').onclick = toggleTune;
+      document.getElementById('b-look').onclick = toggleLook;
       document.getElementById('tune-close').onclick = toggleTune;
       document.getElementById('b-sound').onclick = () => G.onKey('KeyM');
       document.getElementById('b-full').onclick = async () => {
         try { if (document.fullscreenElement) await document.exitFullscreen(); else await stage.requestFullscreen(); } catch (e) { /* not allowed here */ }
       };
       addEventListener('resize', fit); document.addEventListener('fullscreenchange', fit); fit();
-      window.claude?.hot?.snapshot?.(() => ({ hero: { x: G.game.hero.b.x, y: G.game.hero.b.y }, lit: G.game.waystone.lit }));
+      window.claude?.hot?.snapshot?.(() => ({ hero: { x: G.game.hero.b.x, y: G.game.hero.b.y }, lit: G.game.waystone.lit, look: G.look }));
       let last = performance.now(), acc = 0, fpsT = 0, frames = 0;
       const frame = now => {
         const real = Math.min(0.1, (now - last) / 1000); last = now;
@@ -109,5 +130,7 @@
     }, 30));
   };
   const hot = window.claude?.hot;
-  if (hot && hot.ready) hot.ready(start); else start(hot?.data ?? {});
+  // The tileset images load first; if they are missing, the painted look still runs.
+  const boot = d => G.TILESET.load().catch(err => console.warn(err.message)).then(() => start(d || {}));
+  if (hot && hot.ready) hot.ready(boot); else boot(hot?.data ?? {});
 })();

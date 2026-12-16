@@ -236,6 +236,20 @@ G.R = {
   drawWater(c, camX, camY) {
     const C = G.CELL, x0 = 66 * C - camX, y0 = 46 * C - camY, w = 15 * C, h = 2 * C;
     if (x0 > G.W || x0 + w < 0 || y0 > G.H || y0 + h < -10) return;
+    if (G.world.tiles) {
+      // Tileset look: the sludge is in the tile art; add slow bubbles and glints on top.
+      c.globalCompositeOperation = 'lighter';
+      for (let k = 0; k < 12; k++) {
+        const p = (G.t * (0.25 + (k % 4) * 0.06) + k * 0.37) % 1, bx = x0 + ((k * 53) % w), by = y0 + 14 - p * 9;
+        c.fillStyle = `rgba(255,214,110,${Math.sin(p * Math.PI) * 0.55})`; c.fillRect(Math.round(bx), Math.round(by), p > 0.85 ? 2 : 1, 1);
+      }
+      for (let k = 0; k < 6; k++) {
+        const gx = x0 + ((k * 41 + G.t * 7) % w), a = 0.25 + 0.25 * Math.sin(G.t * 2.4 + k);
+        c.fillStyle = `rgba(255,236,170,${a})`; c.fillRect(Math.round(gx), y0 + 9 + (k % 2) * 3, 3, 1);
+      }
+      c.globalCompositeOperation = 'source-over';
+      return;
+    }
     c.fillStyle = 'rgba(30,110,120,0.55)'; c.fillRect(x0, y0 + 1, w, h);
     const g = c.createLinearGradient(0, y0, 0, y0 + h);
     g.addColorStop(0, 'rgba(120,220,220,0.25)'); g.addColorStop(1, 'rgba(10,40,50,0.4)');
