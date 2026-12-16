@@ -4,7 +4,9 @@
 // -> additive glow, shafts, particles -> water -> foreground silhouettes -> mist, vignette -> HUD.
 G.R = {
   init(cv) {
-    this.cv = cv; this.ctx = cv.getContext('2d'); this.ctx.imageSmoothingEnabled = false;
+    // The frame is drawn at the low internal resolution, then presented to the page canvas.
+    this.cv = cv; this.dctx = cv.getContext('2d');
+    this.frame = G.canvas(G.W, G.H); this.ctx = this.frame.ctx; this.up = null;
     this.wf = G.canvas(G.W, G.H); this.lm = G.canvas(G.W, G.H); this.mk = G.canvas(G.W, G.H);
     const a = G.biome.ambient;
     this.amb = a; this.ambCss = `rgb(${a[0] * 255 | 0},${a[1] * 255 | 0},${a[2] * 255 | 0})`;
@@ -158,6 +160,21 @@ G.R = {
     }
     G.draw.overlays(ctx, alpha, camX, camY);
     G.hud.draw(ctx);
+    this.present();
+  },
+  // Sharp-bilinear upscale: nearest-neighbour to the largest whole multiple, then a smooth
+  // resize for the remainder. Pixels stay square and even at any window size.
+  present() {
+    const cv = this.cv, d = this.dctx, W = G.W, H = G.H;
+    const k = Math.max(1, Math.floor(Math.min(cv.width / W, cv.height / H)));
+    if (k * W === cv.width && k * H === cv.height) {
+      d.imageSmoothingEnabled = false; d.drawImage(this.frame.c, 0, 0, cv.width, cv.height); return;
+    }
+    if (!this.up || this.up.k !== k || this.up.c.width !== W * k) { this.up = G.canvas(W * k, H * k); this.up.k = k; }
+    this.up.ctx.imageSmoothingEnabled = false;
+    this.up.ctx.drawImage(this.frame.c, 0, 0, W * k, H * k);
+    d.imageSmoothingEnabled = true; d.imageSmoothingQuality = 'medium';
+    d.drawImage(this.up.c, 0, 0, cv.width, cv.height);
   },
   drawShaft(c, s, camX, camY, tex, a) {
     const x = s.x - camX, y = s.y - camY;

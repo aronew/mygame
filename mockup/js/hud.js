@@ -53,10 +53,10 @@ G.hud = {
     }
     if (g.done) {
       ctx.fillStyle = 'rgba(2,8,10,0.72)'; ctx.fillRect(0, 0, W, H);
-      this.text(ctx, 'Salt Cellars cleared', W / 2, 120, '#bff7e0', 'center', 16);
-      this.text(ctx, `time ${mm}:${ss}    enemies ${dead}/${total}    hits taken ${h.hitsTaken}`, W / 2, 148, '#e8e2d4', 'center');
-      this.text(ctx, 'next biome: Lantern Fen', W / 2, 176, '#6cf0c0', 'center');
-      this.text(ctx, 'press R or Restart to play again', W / 2, 208, '#9fb8bc', 'center');
+      this.text(ctx, 'Salt Cellars cleared', W / 2, H / 2 - 44, '#bff7e0', 'center', 16);
+      this.text(ctx, `time ${mm}:${ss}    enemies ${dead}/${total}    hits taken ${h.hitsTaken}`, W / 2, H / 2 - 16, '#e8e2d4', 'center');
+      this.text(ctx, 'next biome: Lantern Fen', W / 2, H / 2 + 12, '#6cf0c0', 'center');
+      this.text(ctx, 'press R or Restart to play again', W / 2, H / 2 + 44, '#9fb8bc', 'center');
     }
     if (g.paused && !g.done) {
       ctx.fillStyle = 'rgba(2,6,10,0.6)'; ctx.fillRect(0, 0, W, H);

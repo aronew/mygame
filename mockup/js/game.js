@@ -31,7 +31,7 @@ G.game = {
   ],
   camTarget() {
     const h = this.hero.b, c = this.cam, C = G.CELL, lv = G.lv, W = G.W, H = G.H;
-    let x = h.x * C + c.look - W / 2, y = h.y * C - H * 0.66;
+    let x = h.x * C + c.look - W / 2, y = h.y * C - H * 0.64;
     const z = this.zones.find(z => h.x >= z.x0 && h.x < z.x1 && h.y > z.y0 && h.y <= z.y1);
     if (z) {
       const zx0 = z.x0 * C, zx1 = z.x1 * C, zy0 = z.y0 * C, zy1 = z.y1 * C;
@@ -57,7 +57,7 @@ G.game = {
     // Camera: lead in the facing direction, faster vertical follow when falling.
     const c = this.cam;
     c.px = c.x; c.py = c.y;
-    c.look = G.lerp(c.look, h.face * 34, 0.03);
+    c.look = G.lerp(c.look, h.face * G.W * 0.06, 0.03);
     const t = this.camTarget();
     c.x += (t.x - c.x) * 0.11;
     c.y += (t.y - c.y) * (h.b.dy > 0.2 ? 0.22 : 0.08);

@@ -82,7 +82,7 @@ G.Hero = class {
       case 'ladder': {
         gravity = false; noOneWay = true; mul = 0; this.ladderT += dt;
         b.dx = 0; b.x = G.lerp(b.x, Math.floor(b.x) + 0.5, 0.5);
-        const climb = 0.275 * (this.ladderT < 0.3 ? 1.5 : 1);
+        const climb = T.ladderSpeed / 60 * Math.min(1, 0.45 + this.ladderT * 4.5); // eases in over 0.12 s
         b.dy = ((h.down ? 1 : 0) - (h.up ? 1 : 0)) * climb;
         if (I.take('jump', 0.1)) { this.state = 'free'; b.dy = h.down ? 0 : -T.jump * 0.85; this.holdN = 99; if (dir) b.dx = dir * 0.15; this.lock = 0.1; break; }
         const lc = Math.floor(b.x);

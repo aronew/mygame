@@ -1,7 +1,7 @@
 'use strict';
 // Shared namespace, math, seeded RNG, noise and colour helpers.
 const G = (window.G = {
-  W: 640, H: 360,      // internal resolution (pixels)
+  W: 480, H: 270,      // internal resolution (pixels), set by G.setView
   CELL: 16,            // pixels per level cell
   STEP: 1 / 60,        // fixed logic step
   t: 0,                // game time (seconds)
@@ -87,10 +87,15 @@ G.TUNE_DEFAULT = {
   shake: 1,
   enemyDamage: 1,
   enemyAggro: 1,
+  ladderSpeed: 6,      // cells/s climbing
+  view: 30,            // cells across the screen (camera distance)
 };
 G.tune = Object.assign({}, G.TUNE_DEFAULT);
 try {
   const saved = JSON.parse(localStorage.getItem('saltcellars.tune') || 'null');
   if (saved) for (const k in G.tune) if (typeof saved[k] === 'number') G.tune[k] = saved[k];
 } catch (e) { /* storage may be unavailable */ }
+// Camera distance: the view is `cells` wide at 16:9. Fewer cells = closer camera, bigger hero.
+G.setView = cells => { G.W = Math.round(cells) * G.CELL; G.H = Math.round(G.W * 9 / 16); };
+G.setView(G.tune.view);
 G.saveTune = () => { try { localStorage.setItem('saltcellars.tune', JSON.stringify(G.tune)); } catch (e) {} };

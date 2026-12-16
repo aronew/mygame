@@ -11,15 +11,28 @@
     ['dodgeCooldown', 'Roll cooldown', 0, 1, 0.01, 's'], ['attackSpeed', 'Attack speed', 0.5, 2, 0.05, '×'],
     ['hitstop', 'Hitstop', 0, 3, 0.1, '×'], ['shake', 'Screen shake', 0, 3, 0.1, '×'],
     ['enemyDamage', 'Enemy damage', 0, 3, 0.1, '×'], ['enemyAggro', 'Enemy sight', 0.3, 2, 0.05, '×'],
+    ['ladderSpeed', 'Ladder speed', 2, 14, 0.5, 'cells/s'], ['view', 'Camera width', 24, 40, 1, 'cells'],
   ];
 
   const fit = () => {
     const full = document.fullscreenElement === stage;
     const availW = full ? innerWidth : stage.parentElement.clientWidth;
     const availH = full ? innerHeight : Math.max(240, innerHeight - (innerWidth < 700 ? 150 : 210));
-    let s = Math.min(availW / G.W, availH / G.H);
-    if (s >= 2) s = Math.floor(s);
-    cv.style.width = Math.round(G.W * s) + 'px'; cv.style.height = Math.round(G.H * s) + 'px';
+    const s = Math.min(availW / G.W, availH / G.H);
+    const cw = Math.round(G.W * s), ch = Math.round(G.H * s);
+    cv.style.width = cw + 'px'; cv.style.height = ch + 'px';
+    // Backing store at device resolution (capped), so the present step controls the upscale.
+    const dpr = Math.min(window.devicePixelRatio || 1, 2, 3840 / cw);
+    cv.width = Math.round(cw * dpr); cv.height = Math.round(ch * dpr);
+  };
+  // Rebuild what depends on the view size after the camera width changes.
+  let viewT = 0;
+  const rebuildView = () => {
+    clearTimeout(viewT);
+    viewT = setTimeout(() => {
+      if (G.W === Math.round(G.tune.view) * G.CELL) return;
+      G.setView(G.tune.view); G.backdrop = G.buildBackdrop(G.lv); G.R.init(cv); G.game.snapCam(); fit();
+    }, 120);
   };
 
   const buildTune = () => {
@@ -27,9 +40,9 @@
     list.innerHTML = TUNE.map(([k, label, min, max, step, unit]) =>
       `<label class="row"><span>${label}</span><input type="range" id="t-${k}" min="${min}" max="${max}" step="${step}" value="${G.tune[k]}"><output id="o-${k}"></output></label>`).join('');
     const show = () => { for (const [k, , , , step, unit] of TUNE) document.getElementById('o-' + k).textContent = (+G.tune[k]).toFixed(step < 0.01 ? 3 : step < 0.1 ? 2 : 1) + (unit ? ' ' + unit : ''); };
-    for (const [k] of TUNE) document.getElementById('t-' + k).addEventListener('input', e => { G.tune[k] = +e.target.value; G.saveTune(); show(); });
+    for (const [k] of TUNE) document.getElementById('t-' + k).addEventListener('input', e => { G.tune[k] = +e.target.value; G.saveTune(); show(); if (k === 'view') rebuildView(); });
     show();
-    document.getElementById('tune-reset').onclick = () => { Object.assign(G.tune, G.TUNE_DEFAULT); G.saveTune(); for (const [k] of TUNE) document.getElementById('t-' + k).value = G.tune[k]; show(); };
+    document.getElementById('tune-reset').onclick = () => { Object.assign(G.tune, G.TUNE_DEFAULT); G.saveTune(); for (const [k] of TUNE) document.getElementById('t-' + k).value = G.tune[k]; show(); rebuildView(); };
     document.getElementById('tune-copy').onclick = async e => {
       try { await navigator.clipboard.writeText(JSON.stringify(G.tune, null, 2)); e.target.textContent = 'Copied'; } catch (err) { e.target.textContent = 'Copy blocked'; }
       setTimeout(() => (e.target.textContent = 'Copy values'), 1500);
