@@ -1,0 +1,100 @@
+'use strict';
+// Boot, main loop (fixed 60 Hz logic, hitstop and slow motion in real time), page controls.
+(() => {
+  const cv = document.getElementById('game'), stage = document.getElementById('stage');
+  const TUNE = [
+    ['runSpeed', 'Run speed', 5, 16, 0.1, 'cells/s'], ['runRamp', 'Run ramp', 0.05, 1, 0.01, ''],
+    ['jump', 'Jump impulse', 0.1, 0.3, 0.005, ''], ['jumpHold', 'Jump hold', 0, 0.06, 0.001, ''],
+    ['doubleJump', 'Double jump', 0.15, 0.5, 0.005, ''], ['fall', 'Fall speed', 8, 40, 0.5, 'cells/s'],
+    ['coyote', 'Coyote time', 0, 0.3, 0.01, 's'], ['jumpBuffer', 'Jump buffer', 0, 0.3, 0.01, 's'],
+    ['dodgeTime', 'Roll time', 0.2, 0.8, 0.01, 's'], ['dodgeDist', 'Roll distance', 2, 12, 0.1, 'cells'],
+    ['dodgeCooldown', 'Roll cooldown', 0, 1, 0.01, 's'], ['attackSpeed', 'Attack speed', 0.5, 2, 0.05, '×'],
+    ['hitstop', 'Hitstop', 0, 3, 0.1, '×'], ['shake', 'Screen shake', 0, 3, 0.1, '×'],
+    ['enemyDamage', 'Enemy damage', 0, 3, 0.1, '×'], ['enemyAggro', 'Enemy sight', 0.3, 2, 0.05, '×'],
+  ];
+
+  const fit = () => {
+    const full = document.fullscreenElement === stage;
+    const availW = full ? innerWidth : stage.parentElement.clientWidth;
+    const availH = full ? innerHeight : Math.max(240, innerHeight - (innerWidth < 700 ? 150 : 210));
+    let s = Math.min(availW / G.W, availH / G.H);
+    if (s >= 2) s = Math.floor(s);
+    cv.style.width = Math.round(G.W * s) + 'px'; cv.style.height = Math.round(G.H * s) + 'px';
+  };
+
+  const buildTune = () => {
+    const list = document.getElementById('tune-list');
+    list.innerHTML = TUNE.map(([k, label, min, max, step, unit]) =>
+      `<label class="row"><span>${label}</span><input type="range" id="t-${k}" min="${min}" max="${max}" step="${step}" value="${G.tune[k]}"><output id="o-${k}"></output></label>`).join('');
+    const show = () => { for (const [k, , , , step, unit] of TUNE) document.getElementById('o-' + k).textContent = (+G.tune[k]).toFixed(step < 0.01 ? 3 : step < 0.1 ? 2 : 1) + (unit ? ' ' + unit : ''); };
+    for (const [k] of TUNE) document.getElementById('t-' + k).addEventListener('input', e => { G.tune[k] = +e.target.value; G.saveTune(); show(); });
+    show();
+    document.getElementById('tune-reset').onclick = () => { Object.assign(G.tune, G.TUNE_DEFAULT); G.saveTune(); for (const [k] of TUNE) document.getElementById('t-' + k).value = G.tune[k]; show(); };
+    document.getElementById('tune-copy').onclick = async e => {
+      try { await navigator.clipboard.writeText(JSON.stringify(G.tune, null, 2)); e.target.textContent = 'Copied'; } catch (err) { e.target.textContent = 'Copy blocked'; }
+      setTimeout(() => (e.target.textContent = 'Copy values'), 1500);
+    };
+  };
+  const toggleTune = () => document.getElementById('tune').classList.toggle('open');
+
+  const begin = () => {
+    if (G.started) return;
+    G.started = true; G.audio.init();
+    document.getElementById('start').classList.add('gone');
+    cv.focus();
+  };
+  const restart = () => { G.game.init(); G.started = true; document.getElementById('start').classList.add('gone'); };
+
+  G.onKey = code => {
+    if (!G.started) { begin(); return; }
+    if (code === 'KeyR') restart();
+    else if (code === 'KeyT' || code === 'Backquote') toggleTune();
+    else if (code === 'KeyP' || code === 'Escape') G.game.paused = !G.game.paused;
+    else if (code === 'KeyM') { G.audio.on = !G.audio.on; document.getElementById('b-sound').textContent = G.audio.on ? 'Sound on' : 'Sound off'; }
+  };
+
+  const start = data => {
+    const msg = document.getElementById('loading');
+    requestAnimationFrame(() => setTimeout(() => {
+      const t0 = performance.now();
+      G.lv = G.buildLevel();
+      G.world = G.paintWorld(G.lv);
+      G.backdrop = G.buildBackdrop(G.lv);
+      G.R.init(cv);
+      G.game.init();
+      if (data && data.hero && typeof data.hero.x === 'number') { G.game.hero.spawn(data.hero.x, data.hero.y); G.game.waystone.lit = !!data.lit; G.game.snapCam(); }
+      G.bootMs = Math.round(performance.now() - t0);
+      G.input.init(stage);
+      for (const btn of document.querySelectorAll('[data-act]')) G.input.bindTouch(btn, btn.dataset.act);
+      buildTune();
+      msg.remove();
+      document.getElementById('start').classList.remove('gone');
+      stage.addEventListener('pointerdown', () => begin());
+      document.getElementById('b-restart').onclick = restart;
+      document.getElementById('b-tune').onclick = toggleTune;
+      document.getElementById('tune-close').onclick = toggleTune;
+      document.getElementById('b-sound').onclick = () => G.onKey('KeyM');
+      document.getElementById('b-full').onclick = async () => {
+        try { if (document.fullscreenElement) await document.exitFullscreen(); else await stage.requestFullscreen(); } catch (e) { /* not allowed here */ }
+      };
+      addEventListener('resize', fit); document.addEventListener('fullscreenchange', fit); fit();
+      window.claude?.hot?.snapshot?.(() => ({ hero: { x: G.game.hero.b.x, y: G.game.hero.b.y }, lit: G.game.waystone.lit }));
+      let last = performance.now(), acc = 0, fpsT = 0, frames = 0;
+      const frame = now => {
+        const real = Math.min(0.1, (now - last) / 1000); last = now;
+        G.input.poll(); G.fx.real(real);
+        if (G.started) {
+          if (G.fx.hitstop > 0) G.fx.hitstop -= real;
+          else { acc += real * G.fx.scale(); let n = 0; while (acc >= G.STEP && n++ < 8) { G.game.step(G.STEP); acc -= G.STEP; } }
+        }
+        G.R.draw(G.fx.hitstop > 0 ? 1 : Math.min(1, acc / G.STEP));
+        frames++; fpsT += real;
+        if (fpsT > 0.5) { const el = document.getElementById('fps'); if (el) el.textContent = `${Math.round(frames / fpsT)} fps · last jump apex ${G.lastApex ? G.lastApex.toFixed(2) + ' cells' : '–'}`; frames = 0; fpsT = 0; }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    }, 30));
+  };
+  const hot = window.claude?.hot;
+  if (hot && hot.ready) hot.ready(start); else start(hot?.data ?? {});
+})();

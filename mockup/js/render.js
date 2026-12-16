@@ -1,0 +1,238 @@
+'use strict';
+// Frame composition, back to front:
+// sky -> parallax (+ fog sheets) -> world (lit by a multiplied light map) -> emissive -> characters
+// -> additive glow, shafts, particles -> water -> foreground silhouettes -> mist, vignette -> HUD.
+G.R = {
+  init(cv) {
+    this.cv = cv; this.ctx = cv.getContext('2d'); this.ctx.imageSmoothingEnabled = false;
+    this.wf = G.canvas(G.W, G.H); this.lm = G.canvas(G.W, G.H); this.mk = G.canvas(G.W, G.H);
+    const a = G.biome.ambient;
+    this.amb = a; this.ambCss = `rgb(${a[0] * 255 | 0},${a[1] * 255 | 0},${a[2] * 255 | 0})`;
+    this.frameLights = [];
+  },
+  // Lights for this frame: static ones from the painter plus moving ones.
+  gather(cx, cy) {
+    const out = this.frameLights; out.length = 0;
+    const t = G.t, W = G.W, H = G.H, C = G.CELL, lv = G.lv;
+    const add = (x, y, r, c, i) => { if (x + r > cx && x - r < cx + W && y + r > cy && y - r < cy + H) out.push({ x, y, r, c, i }); };
+    G.world.lights.forEach((L, n) => {
+      let i = L.i;
+      if (L.flicker) i *= 1 + 0.07 * L.flicker * Math.cos(t * 3.1 + n) + 0.06 * L.flicker * (G.noise(t * 8, n, 4) - 0.5);
+      if (L.pulse != null) i *= 0.85 + 0.15 * Math.sin(t * 1.7 + L.pulse);
+      add(L.x, L.y, L.r, L.c, i);
+    });
+    for (const ln of G.game.lanterns) add(ln.lx, ln.ly + 4, 190, [255, 176, 92], 1.15 * (1 + 0.05 * Math.sin(t * 9 + ln.ph)));
+    const ws = G.game.waystone;
+    add(ws.x * C, (ws.y - 1.3) * C, ws.lit ? 230 : 170, ws.lit ? [255, 150, 70] : [90, 140, 255], ws.lit ? 1.4 + 0.1 * Math.sin(t * 4) : 0.7);
+    for (const m of G.game.mobs) if (m.def.elite && !m.dead) add(m.b.x * C, (m.b.y - 1.2) * C, 150, [255, 50, 40], 1.0);
+    for (const s of G.game.shots) if (!s.stuck) add(s.x * C, s.y * C, 40, [255, 200, 120], 0.6);
+    const h = G.game.hero.b;
+    add(h.x * C, (h.y - 1) * C, 120, [190, 215, 255], 0.32);
+    return out;
+  },
+  lightAt(x, y) {
+    let r = this.amb[0], g = this.amb[1], b = this.amb[2], best = null, bk = 0;
+    for (const L of this.frameLights) {
+      const d = Math.hypot(L.x - x, L.y - y);
+      if (d >= L.r) continue;
+      const k = (1 - d / L.r) ** 2 * L.i;
+      r += (L.c[0] / 255) * k; g += (L.c[1] / 255) * k; b += (L.c[2] / 255) * k;
+      if (k > bk) { bk = k; best = L; }
+    }
+    return { r, g, b, best, bk };
+  },
+  draw(alpha) {
+    const ctx = this.ctx, W = G.W, H = G.H, C = G.CELL, game = G.game, lv = G.lv, world = G.world, bd = G.backdrop;
+    const cam = game.cam;
+    const camX = Math.round(G.lerp(cam.px, cam.x, alpha) + G.fx.sx), camY = Math.round(G.lerp(cam.py, cam.y, alpha) + G.fx.sy);
+    this.camX = camX; this.camY = camY;
+    const lights = this.gather(camX, camY);
+
+    // Sky and parallax.
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    ctx.drawImage(bd.sky, 0, 0);
+    const fogB = G.biome.fogBottom;
+    bd.layers.forEach((L, i) => {
+      const ox = Math.round(camX * L.s), oy = Math.round(camY * L.s);
+      ctx.drawImage(L.c, ox, oy, W, H, 0, 0, W, H);
+      const g = ctx.createLinearGradient(0, 0, 0, H);
+      g.addColorStop(0, G.css(fogB, 0)); g.addColorStop(1, G.css(fogB, 0.16 + i * 0.04));
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    });
+    // Faint far shafts in the void.
+    ctx.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < 4; k++) {
+      const x = ((k * 230 - camX * 0.2) % (W + 200) + W + 200) % (W + 200) - 100;
+      ctx.save(); ctx.globalAlpha = 0.18; ctx.translate(x, -20); ctx.rotate(-G.biome.sun.angle); ctx.drawImage(bd.shafts.hazeA, -40, 0, 80, H * 1.4); ctx.restore();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+
+    // World layer into its own buffer, plus animated props that take light.
+    const wctx = this.wf.ctx;
+    wctx.globalCompositeOperation = 'source-over';
+    wctx.clearRect(0, 0, W, H);
+    wctx.drawImage(world.color, camX, camY, W, H, 0, 0, W, H);
+    this.drawLanterns(wctx, camX, camY, false);
+    this.drawWaystone(wctx, camX, camY, false);
+
+    // Light map: ambient + lights + shafts, masked to the world's shape, multiplied in.
+    const l = this.lm.ctx;
+    l.globalCompositeOperation = 'source-over'; l.fillStyle = this.ambCss; l.fillRect(0, 0, W, H);
+    l.globalCompositeOperation = 'lighter';
+    for (const L of lights) {
+      const x = L.x - camX, y = L.y - camY, i = Math.min(1.6, L.i);
+      const g = l.createRadialGradient(x, y, 0, x, y, L.r);
+      g.addColorStop(0, G.css(L.c, Math.min(1, 0.75 * i)));
+      g.addColorStop(0.3, G.css(L.c, 0.42 * i));
+      g.addColorStop(0.65, G.css(L.c, 0.12 * i));
+      g.addColorStop(1, G.css(L.c, 0));
+      l.fillStyle = g; l.fillRect(x - L.r, y - L.r, L.r * 2, L.r * 2);
+    }
+    for (const s of world.shafts) this.drawShaft(l, s, camX, camY, bd.shafts.light, 0.6);
+    const m = this.mk.ctx;
+    m.globalCompositeOperation = 'copy'; m.drawImage(this.lm.c, 0, 0);
+    m.globalCompositeOperation = 'destination-in'; m.drawImage(this.wf.c, 0, 0);
+    wctx.globalCompositeOperation = 'multiply'; wctx.drawImage(this.mk.c, 0, 0);
+    wctx.globalCompositeOperation = 'source-over';
+    ctx.drawImage(this.wf.c, 0, 0);
+    if (world.emissive) ctx.drawImage(world.emissive, camX, camY, W, H, 0, 0, W, H);
+    this.drawLanterns(ctx, camX, camY, true);
+    this.drawWaystone(ctx, camX, camY, true);
+    this.drawDoor(ctx, camX, camY);
+
+    // Characters.
+    for (const mob of game.mobs) G.draw.mob(ctx, mob, alpha, camX, camY);
+    G.draw.shots(ctx, alpha, camX, camY);
+    G.draw.ghosts(ctx, camX, camY);
+    G.draw.hero(ctx, game.hero, alpha, camX, camY);
+
+    // Additive light: halos, shafts, dust, slashes, particles.
+    ctx.globalCompositeOperation = 'lighter';
+    for (const L of lights) {
+      const x = L.x - camX, y = L.y - camY, r = L.r * 0.32;
+      const g = ctx.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, G.css(L.c, 0.28 * Math.min(1.4, L.i))); g.addColorStop(1, G.css(L.c, 0));
+      ctx.fillStyle = g; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+    }
+    const wob = 0.5 + 0.5 * Math.sin(G.t * 0.6);
+    for (const s of world.shafts) {
+      this.drawShaft(ctx, s, camX, camY, bd.shafts.hazeA, 0.42 * wob + 0.12);
+      this.drawShaft(ctx, s, camX, camY, bd.shafts.hazeB, 0.42 * (1 - wob) + 0.12);
+      this.drawDust(ctx, s, camX, camY);
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    G.draw.slashes(ctx, alpha, camX, camY);
+    G.fx.draw(ctx, camX, camY);
+    this.drawWater(ctx, camX, camY);
+
+    // Foreground silhouettes.
+    for (const [kind, ax, ay] of lv.fg) {
+      const img = bd.fg[kind], s = 1.25;
+      const sx = Math.round((ax * C - (camX + W / 2)) * s + W / 2 - img.width / 2);
+      let sy = Math.round((ay * C - (camY + H / 2)) * 1.12 + H / 2);
+      if (kind === 'pillar' || kind === 'rubble') sy -= img.height;
+      if (sx > W || sx + img.width < 0 || sy > H || sy + img.height < 0) continue;
+      ctx.globalAlpha = 0.96; ctx.drawImage(img, sx, sy); ctx.globalAlpha = 1;
+    }
+
+    // Ground mist, fog and vignette.
+    ctx.globalCompositeOperation = 'screen';
+    for (const r of world.mist) {
+      if (r.x1 < camX - 40 || r.x0 > camX + W + 40 || r.y < camY - 20 || r.y > camY + H + 60) continue;
+      const w = r.x1 - r.x0 + 40;
+      for (let k = 0; k < 2; k++) {
+        const dx = Math.sin(G.t * 0.25 + r.x0 * 0.01 + k * 2) * 14;
+        ctx.globalAlpha = 0.2 - k * 0.06;
+        ctx.drawImage(bd.mist, r.x0 - 20 - camX + dx, r.y - 30 - camY + k * 4, w, 36);
+      }
+    }
+    ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+    const fog = ctx.createLinearGradient(0, 0, 0, H);
+    fog.addColorStop(0, G.css(G.biome.fogTop, 0.25)); fog.addColorStop(0.5, G.css(G.biome.fogTop, 0)); fog.addColorStop(1, G.css(fogB, 0.1));
+    ctx.fillStyle = fog; ctx.fillRect(0, 0, W, H);
+    ctx.drawImage(bd.vignette, 0, 0);
+    if (G.fx.hurt > 0) {
+      const g = ctx.createRadialGradient(W / 2, H / 2, H * 0.3, W / 2, H / 2, W * 0.6);
+      g.addColorStop(0, 'rgba(160,0,0,0)'); g.addColorStop(1, `rgba(170,10,10,${0.45 * G.fx.hurt})`);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    }
+    G.draw.overlays(ctx, alpha, camX, camY);
+    G.hud.draw(ctx);
+  },
+  drawShaft(c, s, camX, camY, tex, a) {
+    const x = s.x - camX, y = s.y - camY;
+    if (x < -400 || x > G.W + 200 || y > G.H + 50 || y + s.len < -50) return;
+    c.save(); c.globalAlpha = a; c.translate(x, y); c.rotate(-G.biome.sun.angle);
+    c.drawImage(tex, -s.w * 0.95, 0, s.w * 1.9, s.len); c.restore();
+  },
+  drawDust(ctx, s, camX, camY) {
+    if (!s.dust.length) for (let i = 0; i < 46; i++) s.dust.push({ u: Math.random() - 0.5, v: Math.random(), p: Math.random() * 6, sp: 0.2 + Math.random() * 0.6 });
+    const ang = G.biome.sun.angle, ca = Math.cos(ang), sa = Math.sin(ang);
+    for (const d of s.dust) {
+      d.v += 0.0006 * d.sp; if (d.v > 1) d.v = 0;
+      const along = d.v * s.len * 0.9, across = d.u * s.w * (0.6 + d.v * 0.6) + Math.sin(G.t * 0.7 + d.p) * 4;
+      const x = s.x + sa * along + ca * across - camX, y = s.y + ca * along - sa * across - camY;
+      const a = (0.35 + 0.65 * Math.abs(Math.sin(G.t * d.sp * 2 + d.p))) * (1 - d.v) * 0.8;
+      ctx.fillStyle = `rgba(255,226,170,${a})`; ctx.fillRect(Math.round(x), Math.round(y), 1, 1);
+    }
+  },
+  drawLanterns(c, camX, camY, emissive) {
+    for (const ln of G.game.lanterns) {
+      const ax = ln.ax - camX, ay = ln.ay - camY, x = ln.lx - camX, y = ln.ly - camY;
+      if (x < -40 || x > G.W + 40 || y < -100 || ay > G.H + 20) continue;
+      if (!emissive) {
+        c.strokeStyle = '#2b2219'; c.lineWidth = 1; c.beginPath(); c.moveTo(ax + 0.5, ay); c.lineTo(x + 0.5, y - 7); c.stroke();
+        c.fillStyle = '#20262e'; c.fillRect(Math.round(x) - 3, Math.round(y) - 8, 7, 2); c.fillRect(Math.round(x) - 2, Math.round(y) + 6, 5, 2);
+        c.fillStyle = '#3c4854'; c.fillRect(Math.round(x) - 4, Math.round(y) - 6, 1, 12); c.fillRect(Math.round(x) + 4, Math.round(y) - 6, 1, 12);
+      } else {
+        c.fillStyle = '#ffb648'; c.fillRect(Math.round(x) - 3, Math.round(y) - 6, 7, 12);
+        c.fillStyle = '#fff1b8'; c.fillRect(Math.round(x) - 1, Math.round(y) - 3, 3, 6);
+      }
+    }
+  },
+  drawWaystone(c, camX, camY, emissive) {
+    const w = G.game.waystone, x = Math.round(w.x * G.CELL - camX), y = Math.round(w.y * G.CELL - camY) - 7;
+    if (x < -40 || x > G.W + 40) return;
+    if (!emissive) {
+      c.fillStyle = '#06080d'; c.beginPath(); c.moveTo(x - 8, y + 1); c.lineTo(x - 7, y - 33); c.lineTo(x, y - 41); c.lineTo(x + 7, y - 33); c.lineTo(x + 8, y + 1); c.fill();
+      c.fillStyle = '#24425a'; c.beginPath(); c.moveTo(x - 7, y); c.lineTo(x - 6, y - 32); c.lineTo(x, y - 39); c.lineTo(x + 6, y - 32); c.lineTo(x + 7, y); c.fill();
+      c.fillStyle = '#4a7c90'; c.fillRect(x - 6, y - 32, 3, 32); c.fillStyle = '#132636'; c.fillRect(x + 3, y - 32, 4, 32);
+      c.fillStyle = '#5d93a4'; c.fillRect(x - 1, y - 38, 2, 3);
+    } else {
+      const col = w.lit ? `rgba(255,${170 + 30 * Math.sin(G.t * 5) | 0},80,1)` : 'rgba(120,170,255,0.8)';
+      c.fillStyle = col;
+      c.fillRect(x - 1, y - 30, 2, 9); c.fillRect(x - 4, y - 26, 8, 1); c.fillRect(x - 1, y - 18, 2, 6); c.fillRect(x - 3, y - 15, 1, 2); c.fillRect(x + 2, y - 15, 1, 2);
+      c.fillRect(x - 2, y - 9, 4, 1);
+    }
+  },
+  drawDoor(c, camX, camY) {
+    const d = G.lv.door, x0 = d.x * G.CELL - camX, y0 = d.y * G.CELL - camY;
+    if (x0 > G.W + 20 || x0 < -80) return;
+    c.globalCompositeOperation = 'lighter';
+    for (let i = 0; i < 10; i++) {
+      const p = (G.t * 0.3 + i / 10) % 1, a = Math.sin(p * Math.PI);
+      const x = x0 + 24 + Math.sin(i * 2.3 + G.t) * 14 * (1 - p), y = y0 + 76 - p * 66;
+      c.fillStyle = `rgba(150,255,210,${a * 0.8})`; c.fillRect(Math.round(x), Math.round(y), 1, 2);
+    }
+    c.globalCompositeOperation = 'source-over';
+  },
+  drawWater(c, camX, camY) {
+    const C = G.CELL, x0 = 66 * C - camX, y0 = 46 * C - camY, w = 15 * C, h = 2 * C;
+    if (x0 > G.W || x0 + w < 0 || y0 > G.H || y0 + h < -10) return;
+    c.fillStyle = 'rgba(30,110,120,0.55)'; c.fillRect(x0, y0 + 1, w, h);
+    const g = c.createLinearGradient(0, y0, 0, y0 + h);
+    g.addColorStop(0, 'rgba(120,220,220,0.25)'); g.addColorStop(1, 'rgba(10,40,50,0.4)');
+    c.fillStyle = g; c.fillRect(x0, y0 + 1, w, h);
+    for (let x = 0; x < w; x += 2) {
+      const yy = Math.round(y0 + Math.sin(x * 0.09 + G.t * 2.2) * 1 + Math.sin(x * 0.23 - G.t * 1.3) * 0.6);
+      c.fillStyle = (x / 2) % 5 < 2 ? 'rgba(210,250,245,0.8)' : 'rgba(140,210,210,0.55)';
+      c.fillRect(x0 + x, yy, 2, 1);
+    }
+    c.globalCompositeOperation = 'lighter';
+    for (let k = 0; k < 8; k++) {
+      const gx = x0 + ((k * 37 + G.t * 9) % w), a = 0.3 + 0.3 * Math.sin(G.t * 3 + k);
+      c.fillStyle = `rgba(255,220,150,${a})`; c.fillRect(Math.round(gx), y0 + 3 + (k % 3) * 4, 3, 1);
+    }
+    c.globalCompositeOperation = 'source-over';
+  },
+};
