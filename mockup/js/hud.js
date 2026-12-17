@@ -1,13 +1,26 @@
 'use strict';
 G.hud = {
   font: 'Silkscreen, monospace',
+  // Outlined text, rendered once per string at frame density and cached (six fillText calls a
+  // string each frame was a large share of the frame at 2x).
+  cache: new Map(),
   text(ctx, s, x, y, col, align = 'left', size = 8, scale = 1) {
-    const px = Math.max(8, Math.round(size * scale));
-    ctx.font = `${px}px ${this.font}`; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
-    ctx.fillStyle = '#05070b';
-    for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1]]) ctx.fillText(s, x + dx, y + dy);
-    ctx.fillStyle = col; ctx.fillText(s, x, y);
-    ctx.textAlign = 'left';
+    const px = Math.max(8, Math.round(size * scale)), font = `${px}px ${this.font}`;
+    const ready = !document.fonts || document.fonts.check(font);
+    const key = s + '|' + col + '|' + px;
+    let e = ready && this.cache.get(key);
+    if (!e) {
+      ctx.font = font; const w = Math.ceil(ctx.measureText(s).width) + 4, h = px + 6, P = G.PX;
+      const c = G.canvas(w * P, h * P), t = c.ctx;
+      t.setTransform(P, 0, 0, P, 0, 0); t.font = font; t.textBaseline = 'alphabetic';
+      t.fillStyle = '#05070b';
+      for (const [dx, dy] of [[-1, 0], [1, 0], [0, -1], [0, 1], [1, 1]]) t.fillText(s, 2 + dx, px + 1 + dy);
+      t.fillStyle = col; t.fillText(s, 2, px + 1);
+      e = { c: c.c, w, h, tw: w - 4 };
+      if (ready) { if (this.cache.size > 300) this.cache.clear(); this.cache.set(key, e); }
+    }
+    const dx = align === 'center' ? x - e.tw / 2 - 2 : align === 'right' ? x - e.tw - 2 : x - 2;
+    ctx.drawImage(e.c, Math.round(dx), y - px - 1, e.w, e.h);
   },
   draw(ctx) {
     const g = G.game, h = g.hero, W = G.W, H = G.H;

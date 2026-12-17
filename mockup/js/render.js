@@ -6,8 +6,13 @@ G.R = {
   init(cv) {
     // The frame is drawn at the low internal resolution, then presented to the page canvas.
     this.cv = cv; this.dctx = cv.getContext('2d');
-    this.frame = G.canvas(G.W, G.H); this.ctx = this.frame.ctx; this.up = null;
-    this.wf = G.canvas(G.W, G.H); this.lm = G.canvas(G.W, G.H); this.mk = G.canvas(G.W, G.H);
+    // Frame and light buffers are G.PX times the game resolution (32 px per cell). Drawing code works
+    // in game pixels under a scale transform, so 16 px art is shown at 2x and 32 px art at full detail.
+    const P = G.PX, buf = () => { const b = G.canvas(G.W * P, G.H * P); b.ctx.setTransform(P, 0, 0, P, 0, 0); return b; };
+    this.frame = buf(); this.ctx = this.frame.ctx; this.up = null; this.wf = buf();
+    // The sky and parallax, the light map and its mask are smooth or 16 px art: they stay at game
+    // resolution and are scaled up once, which keeps the 2x frame cheap.
+    this.bg = G.canvas(G.W, G.H); this.lm = G.canvas(G.W, G.H); this.mk = G.canvas(G.W, G.H);
     const a = G.biome.ambient;
     this.amb = a; this.ambCss = `rgb(${a[0] * 255 | 0},${a[1] * 255 | 0},${a[2] * 255 | 0})`;
     this.frameLights = [];
@@ -50,10 +55,12 @@ G.R = {
     this.camX = camX; this.camY = camY;
     const lights = this.gather(camX, camY);
 
-    // Sky and parallax.
+    // Sky and parallax, at game resolution.
+    ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
+    const fogB = G.biome.fogBottom;
+    { const ctx = this.bg.ctx;
     ctx.globalCompositeOperation = 'source-over'; ctx.globalAlpha = 1;
     ctx.drawImage(bd.sky, 0, 0);
-    const fogB = G.biome.fogBottom;
     bd.layers.forEach((L, i) => {
       const ox = Math.round(camX * L.s), oy = Math.round(camY * L.s);
       ctx.drawImage(L.c, ox, oy, W, H, 0, 0, W, H);
@@ -67,7 +74,8 @@ G.R = {
       const x = ((k * 230 - camX * 0.2) % (W + 200) + W + 200) % (W + 200) - 100;
       ctx.save(); ctx.globalAlpha = 0.18; ctx.translate(x, -20); ctx.rotate(-G.biome.sun.angle); ctx.drawImage(bd.shafts.hazeA, -40, 0, 80, H * 1.4); ctx.restore();
     }
-    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalCompositeOperation = 'source-over'; }
+    ctx.drawImage(this.bg.c, 0, 0, W, H);
 
     // World layer into its own buffer, plus animated props that take light.
     const wctx = this.wf.ctx;
@@ -93,10 +101,10 @@ G.R = {
     for (const s of world.shafts) this.drawShaft(l, s, camX, camY, bd.shafts.light, 0.6);
     const m = this.mk.ctx;
     m.globalCompositeOperation = 'copy'; m.drawImage(this.lm.c, 0, 0);
-    m.globalCompositeOperation = 'destination-in'; m.drawImage(this.wf.c, 0, 0);
-    wctx.globalCompositeOperation = 'multiply'; wctx.drawImage(this.mk.c, 0, 0);
+    m.globalCompositeOperation = 'destination-in'; m.drawImage(this.wf.c, 0, 0, W, H);
+    wctx.globalCompositeOperation = 'multiply'; wctx.drawImage(this.mk.c, 0, 0, W, H);
     wctx.globalCompositeOperation = 'source-over';
-    ctx.drawImage(this.wf.c, 0, 0);
+    ctx.drawImage(this.wf.c, 0, 0, W, H);
     if (world.emissive) ctx.drawImage(world.emissive, camX, camY, W, H, 0, 0, W, H);
     this.drawLanterns(ctx, camX, camY, true);
     this.drawWaystone(ctx, camX, camY, true); this.drawChests(ctx, camX, camY, true);
@@ -227,7 +235,7 @@ G.R = {
   // Sharp-bilinear upscale: nearest-neighbour to the largest whole multiple, then a smooth
   // resize for the remainder. Pixels stay square and even at any window size.
   present() {
-    const cv = this.cv, d = this.dctx, W = G.W, H = G.H;
+    const cv = this.cv, d = this.dctx, W = G.W * G.PX, H = G.H * G.PX;
     const k = Math.max(1, Math.floor(Math.min(cv.width / W, cv.height / H)));
     if (k * W === cv.width && k * H === cv.height) {
       d.imageSmoothingEnabled = false; d.drawImage(this.frame.c, 0, 0, cv.width, cv.height); return;

@@ -2,7 +2,8 @@
 // Shared namespace, math, seeded RNG, noise and colour helpers.
 const G = (window.G = {
   W: 480, H: 270,      // internal resolution (pixels), set by G.setView
-  CELL: 16,            // pixels per level cell
+  CELL: 16,            // game pixels per level cell (positions, sizes and the current art use these)
+  PX: 2,               // frame pixels per game pixel: the frame is drawn at CELL * PX = 32 px per cell
   STEP: 1 / 60,        // fixed logic step
   t: 0,                // game time (seconds)
 });

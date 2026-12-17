@@ -66,6 +66,31 @@ Not in yet: spikes and traps, shops and merchants, key and ability gates (left
 open), hidden doors, breakable floors, teleporting between waystones, and gold
 (paid chests are free for now).
 
+## Resolution: 32 px per cell
+
+The frame is drawn at **32 pixels per cell**: a 30-cell-wide view is 960×540,
+exactly half of 1080p, so it scales by whole numbers to 1080p and 4K. Movement
+and level data are in cells, so the switch didn't change how anything plays.
+
+The current art (the code-painted look and the 16×16 sewer tileset) is 16 px
+art shown at 2×: each art pixel is 2×2, so it looks as it did. Anything made
+at 32 px per cell shows at full detail. Characters, effects and text already
+use the extra resolution.
+
+To keep the 2× frame cheap, the sky, parallax and light map stay at
+480×270 and are scaled up once, and HUD text is rendered once per string.
+
+**Sizes for new art**
+- A cell is 32×32 px. The hero is about 1.6 cells tall (52 px).
+- Tiles: 32×32. Stamps (overlays that break up the grid): multiples of 32,
+  plus odd-sized edge and corner pieces that overlap cell edges.
+- Platforms: 2 cells tall (32×64 per piece), plank in the top cell, supports
+  hanging into the one below.
+- A room painting is the room's size in cells × 32. A typical 30×19-cell room
+  is 960×608 px. With AI tools, generate at 2× or 4× and scale down.
+- Keep glow and light as a separate image from the object, so the game can
+  light the object and add the glow on top.
+
 ## How the art works
 
 - Every surface is painted as luma plus a material id, then coloured through a
