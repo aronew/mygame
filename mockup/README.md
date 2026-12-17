@@ -52,7 +52,7 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 | `js/hero.js` | Movement and attacks |
 | `js/mobs.js` | Enemy brain and enemy types |
 | `js/body.js` | Collision |
-| `js/fx.js` | Hitstop, shake and particles |
+| `js/fx.js` | Rationed slow motion, shake, particles and hit effects |
 | `js/audio.js` | Synthesised sound |
 | `js/input.js` | Keyboard, gamepad and touch |
 | `js/hud.js` | On-screen UI |
@@ -63,19 +63,43 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 
 Measured with scripted input (`feel` numbers, 60 Hz):
 
-| Measure | Now | Before the feel pass |
-|---|---|---|
-| Run start to 90% speed | 0.15 s | 0.50 s |
-| Turnaround to 90% speed | 0.13 s | 0.73 s |
-| Full / tap / double jump height | 1.93 / 1.17 / 3.84 cells | 1.91 / 1.17 / 3.78 |
-| Ghoul killed by holding a combo | 1.3 s | never (knockback broke the string) |
-| Attack or jump pressed during a roll | cancels out of the roll | dropped |
+| Measure | Now |
+|---|---|
+| Run start to 90% speed | 0.15 s |
+| Turnaround to 90% speed | 0.13 s |
+| Full / tap / double jump height | 1.93 / 1.17 / 3.84 cells |
+| Full chain (light, light, finisher) | 1.02 s |
+| Roll pressed after a hit lands | fires when the lock ends (0.17 s later) |
+| Ghoul, mashing and rolling on its "!" | dead in about 2.5 s, no hits taken |
 
-What makes up the feel:
-- Attacks step in toward the nearest enemy in front, so strings stay in range.
-- Light hits hold the target in a short hitstun; the finisher knocks it back.
-- A combo continues if you attack within 0.28 s after a swing ends.
-- Hits freeze for 3 to 8 frames by weight, kick the camera and flash an impact star.
+### Combat rules from the systems kit
+
+- **Commit only after the hit lands.** Each strike is wind-up, hit, then lock.
+  - During the wind-up, a roll or a jump cancels the swing.
+  - Once the hit lands, you are committed for the lock: 0.15 s on light hits, 0.3 s on the finisher.
+  - A roll pressed during the lock waits up to 0.3 s and fires when the lock ends.
+  - A jump pressed during the lock is dropped.
+- **The chain is remembered for 1 s** after a strike ends. A roll resets it.
+- **Normal hits don't stop the screen.** Only the enemy struck freezes, for 3 to 6 frames, and shivers.
+  - Whole-screen hitstop is a TUNE slider, off by default.
+- **Being hit staggers you by the size of the hit.**
+  - Under 10% of max life: 0.15 s. Up to 25%: 0.25 s. More: 0.5 s.
+  - Each stagger in the last 5 s takes a quarter off the next one.
+  - Then 0.5 s of invulnerability.
+- **Slow motion is rationed.**
+  - Crits get 0.12 s at 20% speed, shrinking with each crit in the last 3 s, so 10 crits in 1 s add up to 0.25 s.
+  - A breach gets 0.05 s at 30%.
+  - A hit for 30% of your life or more gets 0.3 s at 35%, plus gamepad rumble.
+  - A request is ignored while a slower one runs.
+- **Enemies get a micro-stun of up to 0.1 s per hit**, shrinking with repeated hits, during which they can't start an attack.
+  - A long chain holds an enemy off for a while, but it always gets to swing back.
+  - Watch for the "!" and roll.
+
+### Our own additions
+
+- Attacks step in toward the nearest enemy in front, so chains stay in range.
+- Light hits make the enemy flinch, with little push; the finisher knocks it back.
+- You can jump or attack out of the back part of a roll.
 - Jumps hang briefly at the top while jump is held; holding down falls faster.
 - Two air swings per jump float the hero for a moment.
 

@@ -2,10 +2,29 @@
 // Game feel: hitstop, slow motion, screen shake, particles, damage numbers, slashes, afterimages.
 G.fx = {
   parts: [], nums: [], slashes: [], ghosts: [], rings: [], impacts: [],
-  hitstop: 0, slowT: 0, slowK: 1, trauma: 0, sx: 0, sy: 0, hurt: 0, flash: 0, kx: 0, kvx: 0,
-  reset() { this.parts.length = this.nums.length = this.slashes.length = this.ghosts.length = this.rings.length = this.impacts.length = 0; this.kx = this.kvx = 0; this.hitstop = this.slowT = this.trauma = this.hurt = this.flash = 0; },
+  hitstop: 0, slowT: 0, slowK: 1, trauma: 0, sx: 0, sy: 0, hurt: 0, flash: 0, kx: 0, kvx: 0, critLog: [], rt: 0,
+  // Global time effects are kept for events that matter (systems kit S12). Normal hits stay local:
+  // the enemy struck freezes for a few frames, flinches and flashes while the hero keeps moving.
+  // [seconds, speed]
+  SLOWMO: { crit: [0.12, 0.2], breach: [0.05, 0.3], bigHit: [0.3, 0.35], death: [1, 0.3] },
+  reset() { this.parts.length = this.nums.length = this.slashes.length = this.ghosts.length = this.rings.length = this.impacts.length = this.critLog.length = 0; this.kx = this.kvx = 0; this.hitstop = this.slowT = this.trauma = this.hurt = this.flash = 0; this.slowK = 1; },
+  // Whole-screen hitstop, scaled by the tuning slider (0 by default).
   stop(t) { this.hitstop = Math.max(this.hitstop, t * G.tune.hitstop); },
-  slow(t, k) { this.slowT = Math.max(this.slowT, t); this.slowK = k; },
+  // A request is ignored while a slower one is running.
+  slow(t, k) {
+    if (t <= 0 || (this.slowT > 0 && this.slowK < k)) return false;
+    this.slowT = this.slowK === k ? Math.max(this.slowT, t) : t; this.slowK = k; return true;
+  },
+  // Named slow motion. Crits are rationed: duration × clamp(1 − recent/4, 0, 1), where recent
+  // counts the crit requests of the last 3 s, so a burst of crits can't stall the game.
+  slowmo(kind) {
+    const [t, k] = this.SLOWMO[kind];
+    if (kind !== 'crit') return this.slow(t, k);
+    this.critLog = this.critLog.filter(c => this.rt - c < 3);
+    const d = t * G.clamp(1 - this.critLog.length / 4, 0, 1);
+    this.critLog.push(this.rt);
+    return this.slow(d, k);
+  },
   shake(a) { this.trauma = Math.min(1, this.trauma + a * G.tune.shake); },
   scale() { return this.slowT > 0 ? this.slowK : 1; },
   // Camera kick: a short shove in the hit direction that springs back (pixels).
@@ -18,7 +37,8 @@ G.fx = {
   },
   // Real-time update (runs through hitstop).
   real(dt) {
-    this.slowT = Math.max(0, this.slowT - dt);
+    this.rt += dt;
+    this.slowT = Math.max(0, this.slowT - dt); if (this.slowT <= 0) this.slowK = 1;
     this.trauma = Math.max(0, this.trauma - dt * 1.6);
     const s = this.trauma * this.trauma * 9, t = performance.now() / 1000;
     this.sx = (G.noise(t * 22, 0, 1) - 0.5) * 2 * s;

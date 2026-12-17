@@ -44,6 +44,14 @@ G.input = {
     this.padPrev = now;
     for (const k in this.held) this.held[k] = this.keys.has(k) || now[k] || this.touch[k] ? 1 : 0;
   },
+  // Gamepad rumble (where the browser supports it): strength 0-1 for `dur` seconds.
+  rumble(strength, dur) {
+    try {
+      const pads = navigator.getGamepads ? Array.from(navigator.getGamepads()) : [];
+      const a = (pads.find(x => x && x.connected) || {}).vibrationActuator;
+      if (a && a.playEffect) a.playEffect('dual-rumble', { duration: Math.round(dur * 1000), strongMagnitude: strength, weakMagnitude: Math.min(1, strength * 0.7) });
+    } catch (e) { /* no rumble */ }
+  },
   // A press within `win` seconds; consumes it.
   take(k, win) { if (G.t - this.press[k] <= win) { this.press[k] = -9; return true; } return false; },
   peek(k, win) { return G.t - this.press[k] <= win; },

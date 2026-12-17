@@ -89,7 +89,8 @@ G.draw = {
   },
   mob(ctx, m, alpha, camX, camY) {
     const b = m.b, C = G.CELL;
-    const x = G.lerp(b.px, b.x, alpha) * C - camX, y = Math.round(G.lerp(b.py, b.y, alpha) * C - camY);
+    const jit = m.freeze > 0 ? (Math.round(G.t * 60) % 2 ? 1 : -1) : 0; // a frozen (just struck) enemy shivers
+    const x = G.lerp(b.px, b.x, alpha) * C - camX + jit, y = Math.round(G.lerp(b.py, b.y, alpha) * C - camY);
     if (x < -60 || x > G.W + 60 || y < -60 || y > G.H + 80) return;
     if (m.dead) { if (m.deadT > 0.5) return; ctx.globalAlpha = 1 - m.deadT / 0.5; }
     const L = G.R.lightAt(x + camX, y + camY - b.h * 8);

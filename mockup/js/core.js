@@ -83,7 +83,7 @@ G.TUNE_DEFAULT = {
   dodgeDist: 6,        // cells
   dodgeCooldown: 0.37,
   attackSpeed: 1,
-  hitstop: 1,
+  hitstop: 0,
   shake: 1,
   enemyDamage: 1,
   enemyAggro: 1,
@@ -97,11 +97,13 @@ G.TUNE_DEFAULT = {
 G.tune = Object.assign({}, G.TUNE_DEFAULT);
 try {
   const saved = JSON.parse(localStorage.getItem('saltcellars.tune') || 'null');
-  // Values saved before the feel pass (no _v) keep everything except the defaults that changed.
-  const stale = saved && saved._v !== 2 ? ['runRamp', 'jumpBuffer'] : [];
+  // Saved values keep everything except defaults that changed since they were saved
+  // (v2: feel pass; v3: whole-screen hitstop off, hits freeze only the enemy struck).
+  const v = (saved && saved._v) || 1;
+  const stale = [].concat(v < 2 ? ['runRamp', 'jumpBuffer'] : [], v < 3 ? ['hitstop'] : []);
   if (saved) for (const k in G.tune) if (typeof saved[k] === 'number' && !stale.includes(k)) G.tune[k] = saved[k];
 } catch (e) { /* storage may be unavailable */ }
 // Camera distance: the view is `cells` wide at 16:9. Fewer cells = closer camera, bigger hero.
 G.setView = cells => { G.W = Math.round(cells) * G.CELL; G.H = Math.round(G.W * 9 / 16); };
 G.setView(G.tune.view);
-G.saveTune = () => { try { localStorage.setItem('saltcellars.tune', JSON.stringify(Object.assign({ _v: 2 }, G.tune))); } catch (e) {} };
+G.saveTune = () => { try { localStorage.setItem('saltcellars.tune', JSON.stringify(Object.assign({ _v: 3 }, G.tune))); } catch (e) {} };

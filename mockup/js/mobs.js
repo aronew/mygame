@@ -27,7 +27,7 @@ G.Mob = class {
     const d = G.MOBS[kind];
     Object.assign(this, {
       kind, def: d, id, dummy: !!d.dummy, b: new G.Body(x, y, d.w, d.h), hp: d.hp, maxHp: d.hp, face: id % 2 ? 1 : -1,
-      turnT: 0, pendingFace: 1, skill: null, cool: {}, gcd: 0, micro: 0, breach: 0, stun: 0, lockT: 0, aggro: false,
+      turnT: 0, pendingFace: 1, skill: null, cool: {}, gcd: 0, micro: 0, breach: 0, stun: 0, lockT: 0, aggro: false, freeze: 0, flinch: 0, ccHeat: 0, ccAt: 0,
       seenT: 0, lastSeen: -9, flash: 0, dead: false, deadT: 0, sqx: 1, sqy: 1, vsx: 0, vsy: 0, contactT: 0, hpShow: 0, hpLag: d.hp,
       popT: 0, lean: 0, tellT: -1, dps: [], phase: G.hash(id, 1, 2) * 6,
     });
@@ -35,7 +35,9 @@ G.Mob = class {
   update(dt, hero) {
     const b = this.b, lv = G.lv, d = this.def;
     b.px = b.x; b.py = b.y;
-    for (const k of ['flash', 'micro', 'stun', 'lockT', 'gcd', 'contactT', 'hpShow', 'popT']) this[k] = Math.max(0, this[k] - dt);
+    // Local hit freeze: the enemy struck holds still for a few frames (its timers wait too).
+    if (this.freeze > 0) { this.freeze -= dt; return; }
+    for (const k of ['flash', 'micro', 'flinch', 'stun', 'lockT', 'gcd', 'contactT', 'hpShow', 'popT']) this[k] = Math.max(0, this[k] - dt);
     for (const k in this.cool) this.cool[k] = Math.max(0, this.cool[k] - dt);
     this.hpLag = G.approach(this.hpLag, this.hp, this.maxHp * dt * 0.8);
     this.vsx += (1 - this.sqx) * 0.3; this.vsy += (1 - this.sqy) * 0.3; this.vsx *= 0.7; this.vsy *= 0.7; this.sqx += this.vsx; this.sqy += this.vsy;
@@ -76,7 +78,7 @@ G.Mob = class {
 
     if (this.skill) { this.updateSkill(dt, hero, ground); return; }
     this.lean = G.lerp(this.lean, 0, 0.2);
-    if (this.lockT > 0 || this.micro > 0) return;
+    if (this.lockT > 0 || this.flinch > 0) return;
     if (this.turnT > 0) { this.turnT -= dt; if (this.turnT <= 0) this.face = this.pendingFace; return; }
 
     if (this.aggro) {
@@ -163,27 +165,34 @@ G.Mob = class {
   hurt(dmg, dir, o = {}) {
     if (this.dead) return false;
     this.flash = 0.09; this.hpShow = 2.5; this.sqx = 1.22; this.sqy = 0.84;
-    if (this.dummy) { this.dps.push([G.t, dmg]); return false; }
+    if (this.dummy) { this.dps.push([G.t, dmg]); this.freeze = Math.max(this.freeze, o.freeze || 0); return false; }
     this.hp -= dmg; this.aggro = true; this.lastSeen = G.t; this.seenT = 1;
     const k = this.skill;
     if (k && !k.phase) {
       this.breach += dmg * (o.fin ? 1.5 : 1) * this.def.breach;
       if (this.breach >= 100) {
         this.breach = 0; this.skill = null; this.tellT = -1; this.stun = 1.4; this.cool[k.s.id] = k.s.cd;
-        G.fx.slow(0.3, 0.3); G.audio.play('breach');
+        G.fx.slowmo('breach'); G.audio.play('breach');
         G.fx.ring(this.b.x * G.CELL, (this.b.y - this.b.h * 0.6) * G.CELL, 40, [255, 200, 80], 0.4);
       }
     }
-    const armour = k && !k.phase && k.s.charge - k.t < 0.52;
-    // Light hits hold the target in place (short hitstun, little push) so combos connect;
+    // Late in a wind-up the enemy is armoured: no flinch, no freeze, the attack still comes.
+    const armour = this.skill && !this.skill.phase && this.skill.s.charge - this.skill.t < 0.52;
+    // Flinch (ours): light hits hold the target in place with little push so a chain connects;
     // the finisher knocks it back with a small pop.
     if (!armour) {
       const kb = this.def.kb * G.tune.hitKnock;
-      this.b.bx = dir * (o.fin ? 0.32 : 0.05) * kb; this.micro = o.fin ? 0.35 : 0.22;
+      this.b.bx = dir * (o.fin ? 0.2 : 0.05) * kb; this.flinch = Math.max(this.flinch, o.fin ? 0.3 : 0.14);
       if (o.fin && this.def.kb >= 1) this.b.dy = Math.min(this.b.dy, -0.1);
+      this.freeze = Math.max(this.freeze, o.freeze || 0);
     }
+    // Micro-stun (kit): each hit adds up to 0.1 s in which no attack can start, with diminishing
+    // returns (ours: a heat that cools 1 per second; full at 0, none at 4), so a fast chain holds
+    // an enemy off for a while but it always gets to swing back.
+    this.ccHeat = Math.max(0, this.ccHeat - (G.t - this.ccAt)); this.ccAt = G.t;
+    this.micro += 0.1 * Math.max(0, 1 - this.ccHeat / 4); this.ccHeat += 1;
     if (this.hp <= 0) {
-      this.hp = 0; this.dead = true; this.deadT = 0; this.skill = null;
+      this.hp = 0; this.dead = true; this.deadT = 0; this.skill = null; this.freeze = Math.max(this.freeze, 0.1);
       this.b.bx = dir * 0.45 * Math.max(0.5, this.def.kb); this.b.dy = -0.28;
       const cx = this.b.x * G.CELL, cy = (this.b.y - this.b.h * 0.5) * G.CELL;
       G.fx.shards(cx, cy, this.def.elite ? 40 : 22, [214, 92, 70]); G.fx.shards(cx, cy, 12); G.fx.glowBurst(cx, cy, 18, [255, 200, 120]);

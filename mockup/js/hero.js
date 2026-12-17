@@ -3,12 +3,16 @@
 // double 3.85, roll ~6 cells in 0.4 s, invulnerable) at 60 Hz, with every value live-tunable.
 const FX30 = 0.3, FY30 = 0.9;
 const FX = Math.sqrt(FX30), FY = Math.sqrt(FY30), BXF = Math.sqrt(0.82), BYF = Math.sqrt(0.94);
+// A strike is charge (wind-up, cancellable by roll or jump) → release (the hit lands, sweeping for
+// `sweep` s) → lock (committed). The shape follows the systems kit's light-light-heavy chain; the
+// numbers are our own. step: forward step in cells with nothing in reach; magnet: the most it
+// will close toward a target; freeze: how long the enemy struck holds still.
 G.SWINGS = [
-  // step: forward step in cells with nothing in reach; magnet: the most it will close toward a target.
-  { charge: 0.1, active: 0.07, rec: 0.2, pow: 25, reach: 1.8, hgt: 1.35, step: 0.22, magnet: 1.0, snd: 'swing', arc: 0 },
-  { charge: 0.1, active: 0.07, rec: 0.2, pow: 30, reach: 1.8, hgt: 1.35, step: 0.25, magnet: 1.0, snd: 'swing2', arc: 1 },
-  { charge: 0.2, active: 0.09, rec: 0.32, pow: 40, reach: 2.2, hgt: 1.75, step: 0.5, magnet: 1.4, snd: 'swing3', arc: 2, fin: true },
+  { charge: 0.1, sweep: 0.05, lock: 0.15, pow: 24, reach: 1.8, hgt: 1.35, step: 0.22, magnet: 1.25, snd: 'swing', arc: 0, freeze: 0.05 },
+  { charge: 0.1, sweep: 0.05, lock: 0.15, pow: 28, reach: 1.8, hgt: 1.35, step: 0.25, magnet: 1.25, snd: 'swing2', arc: 1, freeze: 0.05 },
+  { charge: 0.22, sweep: 0.07, lock: 0.3, pow: 42, reach: 2.2, hgt: 1.75, step: 0.5, magnet: 1.4, snd: 'swing3', arc: 2, fin: true, freeze: 0.08 },
 ];
+G.COMBO_MEMORY = 1.0; // the chain resets this long after a strike ends, and at once on a roll
 
 G.Hero = class {
   constructor(x, y) { this.b = new G.Body(x, y, 0.75, 1.625); this.spawn(x, y); this.kills = 0; this.hitsTaken = 0; }
@@ -19,7 +23,7 @@ G.Hero = class {
       hp: 100, maxHp: 100, rally: 0, lastHit: -9, flasks: 2, maxFlasks: 2, state: 'free', face: 1, ramp: 0, lastDir: 0,
       coyote: 0, holdN: 99, airJumps: 1, dodgeCD: 0, inv: 0, lock: 0, atk: null, stun: 0, wasGround: true, fallFrom: y,
       sqx: 1, sqy: 1, vsx: 0, vsy: 0, mant: null, pound: null, drinkT: 0, deadT: 0, dodgeT: 0, ghostT: 0, ladderT: 0,
-      lean: 0, stepT: 0, inWater: false, flash: 0, comboT: 0, comboNext: 0, airStalls: 2,
+      lean: 0, stepT: 0, inWater: false, flash: 0, comboT: 0, comboNext: 0, airStalls: 2, staggers: [],
     });
     this.scarf = Array.from({ length: 6 }, () => ({ x: x * G.CELL, y: (y - 1.3) * G.CELL, vx: 0, vy: 0 }));
   }
@@ -41,11 +45,14 @@ G.Hero = class {
     if (this.rally > 0 && G.t - this.lastHit > 0.3) { this.rally -= 8 * dt; if (this.rally <= this.hp) this.rally = 0; }
 
     // ---- actions ----
-    const free = this.state === 'free' || (this.state === 'attack' && this.atk.phase === 'rec');
-    if ((this.state === 'free' || this.state === 'attack' || this.state === 'drink') && this.dodgeCD <= 0 && this.lock <= 0 && this.stun <= 0 && I.peek('dodge', 0.3)) {
+    // Commit only after release: a roll or jump cancels a swing during its wind-up. Once the hit
+    // lands the hero is locked; a roll pressed then waits up to 0.3 s and fires when the lock ends,
+    // a jump pressed then is dropped (defence is buffered, mobility is precise).
+    const winding = this.state === 'attack' && this.atk.phase === 'charge', open = this.lock <= 0 && this.stun <= 0;
+    if ((this.state === 'free' || winding || this.state === 'drink') && this.dodgeCD <= 0 && open && I.peek('dodge', 0.3)) {
       I.take('dodge', 0.3); this.startDodge(dir);
     }
-    if (free && this.lock <= 0 && this.stun <= 0) {
+    if ((this.state === 'free' || winding) && open) {
       if (this.coyote > 0 && I.peek('jump', T.jumpBuffer)) {
         I.take('jump', T.jumpBuffer);
         this.state = 'free'; this.atk = null;
@@ -55,9 +62,9 @@ G.Hero = class {
         I.take('jump', 0.05); this.state = 'free'; this.atk = null; this.doubleJump();
       }
     }
-    if (this.state === 'free' && this.lock <= 0 && this.stun <= 0) {
-      if (I.peek('attack', 0.25)) {
-        I.take('attack', 0.25);
+    if (this.state === 'free' && open) {
+      if (I.peek('attack', 0.3)) {
+        I.take('attack', 0.3);
         if (!ground && h.down && this.heightAboveGround() >= 1.5) this.startPound();
         else this.startSwing(this.comboT > 0 ? this.comboNext : 0, dir);
       } else if (ground && I.take('flask', 0.2) && this.flasks > 0 && this.hp < this.maxHp) {
@@ -151,7 +158,7 @@ G.Hero = class {
       let g = this.g60 * (this.inWater ? 0.6 : 1);
       if (this.state === 'free' && h.jump && Math.abs(b.dy) < 0.045) g *= T.apexHang;      // hang at the top while jump is held
       if (this.state === 'free' && h.down && b.dy > 0) g *= T.fastFall;                    // hold down to drop faster
-      if (this.state === 'attack' && this.atk.phase !== 'rec' && this.atk.air) g *= 0.3;  // air swings float briefly
+      if (this.state === 'attack' && this.atk.air && (this.atk.phase === 'charge' || this.atk.t < 0.1)) g *= 0.3; // air swings float briefly
       b.dy += g;
     }
     if (this.state !== 'ladder' && this.holdN < 6) { if (h.jump || this.holdN < 2) { b.dy -= T.jumpHold; this.holdN++; } else this.holdN = 99; }
@@ -262,7 +269,7 @@ G.Hero = class {
   }
   startDodge(dir) {
     const b = this.b, T = G.tune;
-    this.state = 'dodge'; this.atk = null; this.dodgeT = 0; this.dodgeLen = T.dodgeTime; this.extended = false;
+    this.state = 'dodge'; this.atk = null; this.dodgeT = 0; this.comboT = 0; this.comboNext = 0; this.dodgeLen = T.dodgeTime; this.extended = false;
     this.ddir = dir || this.face; this.face = this.ddir;
     this.inv = Math.max(this.inv, T.dodgeTime + 0.02); this.dodgeCD = T.dodgeTime + T.dodgeCooldown;
     this.sqx = 1.25; this.sqy = 0.78; this.ghostT = 0;
@@ -290,35 +297,36 @@ G.Hero = class {
     return best ? { m: best, gap: bd } : null;
   }
   updateAttack(dt, dir, ground) {
-    const a = this.atk, sw = G.SWINGS[a.i], b = this.b;
+    const a = this.atk, sw = G.SWINGS[a.i];
     a.t += dt * G.tune.attackSpeed;
-    let mul = ground ? 0.1 : 0.6;
     if (a.phase === 'charge') {
       this.lean = G.lerp(this.lean, -1, 0.3);
-      if (a.t >= sw.charge) {
-        a.phase = 'active'; a.t = 0; this.lean = 1.4;
-        // Step in: close to striking distance of the nearest enemy in front, or a small step forward.
-        const tg = this.target(sw);
-        const want = tg ? G.clamp(tg.gap - 0.3, 0, sw.magnet * G.tune.lunge) : sw.step * Math.min(1, G.tune.lunge);
-        if (want > 0.01) b.dx = this.face * want * (1 - FX);
-        G.fx.slashes.push({ hero: this, arc: sw.arc, face: this.face, t: 0, max: 0.16 + (sw.fin ? 0.06 : 0) });
-        G.audio.play(sw.snd);
-        this.sqx = 1.12; this.sqy = 0.92;
+      if (a.t >= sw.charge) this.release(sw);
+    }
+    if (a.phase === 'lock') {
+      if (a.t < sw.sweep) this.hitCheck(sw); else this.lean = G.lerp(this.lean, 0, 0.2);
+      if (a.t >= sw.lock) {
+        if (G.input.press.jump >= a.at) G.input.press.jump = -9; // a jump pressed during the lock is dropped
+        this.state = 'free'; this.atk = null; this.lean = 0;
+        this.comboT = sw.fin ? 0 : G.COMBO_MEMORY; this.comboNext = sw.fin ? 0 : a.i + 1;
       }
     }
-    if (a.phase === 'active') {
-      this.hitCheck(sw);
-      if (a.t >= sw.active) { a.phase = 'rec'; a.t = 0; }
-    } else if (a.phase === 'rec') {
-      mul = ground ? 0.45 : 0.8;
-      this.lean = G.lerp(this.lean, 0, 0.2);
-      if (a.i < 2 && a.t > sw.rec * 0.25 && G.input.peek('attack', 0.32)) { G.input.take('attack', 0.32); this.startSwing(a.i + 1, dir); return 0.1; }
-      if (a.t >= sw.rec) { this.state = 'free'; this.atk = null; this.lean = 0; if (a.i < 2) { this.comboT = 0.28; this.comboNext = a.i + 1; } }
-    }
-    return mul;
+    return ground ? 0.1 : 0.6;
+  }
+  // The release frame: the hit lands now (and for `sweep` s), and the strike can no longer be cancelled.
+  release(sw) {
+    const a = this.atk, b = this.b;
+    a.phase = 'lock'; a.t = 0; a.at = G.t; a.face = this.face; this.lean = 1.4;
+    // Step in: close to striking distance of the nearest enemy in front, or a small step forward.
+    const tg = this.target(sw);
+    const want = tg ? G.clamp(tg.gap - 0.3, 0, sw.magnet * G.tune.lunge) : sw.step * Math.min(1, G.tune.lunge);
+    if (want > 0.01) b.dx = this.face * want * (1 - FX);
+    G.fx.slashes.push({ hero: this, arc: sw.arc, face: this.face, t: 0, max: 0.16 + (sw.fin ? 0.06 : 0) });
+    G.audio.play(sw.snd);
+    this.sqx = 1.12; this.sqy = 0.92;
   }
   hitBox(sw) {
-    const b = this.b, f = this.face, cy = b.y - b.h * 0.55;
+    const b = this.b, f = (this.atk && this.atk.face) || this.face, cy = b.y - b.h * 0.55;
     const x0 = f > 0 ? b.x - 0.25 : b.x - sw.reach, x1 = f > 0 ? b.x + sw.reach : b.x + 0.25;
     return { x: (x0 + x1) / 2, w: x1 - x0, y: cy + sw.hgt / 2, h: sw.hgt };
   }
@@ -327,14 +335,16 @@ G.Hero = class {
     for (const m of G.game.mobs) {
       if (m.dead || this.atk.hit.has(m) || !G.boxes(box, m.b)) continue;
       this.atk.hit.add(m);
-      this.strike(m, sw.pow, sw.fin, this.face);
+      this.strike(m, sw.pow, sw.fin, this.atk.face, sw.freeze);
     }
   }
-  strike(m, pow, fin, dir, isPound) {
+  strike(m, pow, fin, dir, freeze = 0.08, isPound) {
     const back = m.face === dir && !m.dummy, crit = back || m.stun > 0;
     let dmg = pow * (0.9 + Math.random() * 0.2) * (crit ? (fin ? 3 : 2) : 1);
     dmg = Math.max(1, Math.round(dmg));
-    const killed = m.hurt(dmg, dir, { fin, crit, pound: isPound });
+    // Local hit reaction: only the enemy struck holds still for a few frames; the hero keeps moving.
+    const killed = m.hurt(dmg, dir, { fin, crit, pound: isPound, freeze: crit ? Math.max(freeze, 0.08) : freeze });
+    if (crit) G.fx.slowmo('crit');
     const hx = (m.b.x - dir * m.b.w * 0.3) * G.CELL, hy = (m.b.y - m.b.h * 0.55) * G.CELL;
     G.fx.spark(hx, hy, dir, crit ? 16 : fin ? 12 : 8, crit ? [255, 230, 120] : [255, 245, 220]);
     G.fx.impact(hx, hy, dir, killed || crit ? 2 : fin ? 1.5 : 1, crit ? [255, 226, 120] : [255, 250, 235]);
@@ -343,7 +353,7 @@ G.Hero = class {
     G.fx.shake(killed ? 0.3 : crit ? 0.26 : fin ? 0.2 : 0.09);
     G.fx.kick(dir, killed ? 6 : crit ? 5 : fin ? 4 : 2);
     G.audio.play(crit ? 'crit' : 'hit', fin ? 1.2 : 1);
-    if (killed) { G.audio.play('kill'); G.fx.slow(0.18, 0.35); this.kills++; }
+    if (killed) { G.audio.play('kill'); this.kills++; }
     if (this.rally > this.hp) this.hp = Math.min(this.rally, this.hp + Math.min(dmg * 0.12, this.maxHp * 0.2));
     return killed;
   }
@@ -359,7 +369,7 @@ G.Hero = class {
     for (const m of G.game.mobs) {
       if (m.dead) continue;
       const dx = m.b.x - b.x, dy = (m.b.y - m.b.h / 2) - (b.y - 0.5);
-      if (Math.abs(dx) < r + m.b.w / 2 && Math.abs(dy) < 1.5 + m.b.h / 2) this.strike(m, pow, true, Math.sign(dx) || this.face, true);
+      if (Math.abs(dx) < r + m.b.w / 2 && Math.abs(dy) < 1.5 + m.b.h / 2) this.strike(m, pow, true, Math.sign(dx) || this.face, 0.1, true);
     }
     G.fx.ring(b.x * G.CELL, b.y * G.CELL, r * G.CELL * 1.6, [255, 220, 160], 0.35);
     G.fx.dust(b.x * G.CELL, b.y * G.CELL, 16, 2.4); G.fx.shards(b.x * G.CELL, b.y * G.CELL - 2, 10);
@@ -376,11 +386,19 @@ G.Hero = class {
     const s = Math.sign(b.x - srcX) || -this.face;
     b.bx = s * 0.15 * kb; b.dy = -0.11 * kb; b.dx = 0;
     if (this.state !== 'ladder') this.state = 'free';
-    this.atk = null; this.lock = 0.2; this.inv = 0.6; this.flash = 0.12;
-    G.fx.hurt = 1; G.fx.shake(0.4); G.fx.stop(0.07); G.audio.play('hurt');
+    // Stagger by the size of the hit (kit: < 10% of max life 0.15 s, up to 25% 0.25 s, more 0.5 s).
+    // Each stagger in the last 5 s takes a quarter off the next (our reading of the kit's falloff).
+    const ratio = dmg / this.maxHp;
+    this.staggers = this.staggers.filter(t => G.t - t < 5);
+    const stagger = (ratio < 0.1 ? 0.15 : ratio <= 0.25 ? 0.25 : 0.5) * Math.max(0, 1 - this.staggers.length / 4);
+    this.staggers.push(G.t);
+    this.atk = null; this.stun = Math.max(this.stun, stagger); this.inv = 0.5; this.flash = 0.12;
+    G.fx.hurt = 1; G.fx.shake(0.25 + Math.min(0.4, ratio * 1.5)); G.fx.stop(0.07); G.audio.play('hurt');
+    G.input.rumble(G.clamp(ratio * 4, 0.2, 1), Math.max(ratio * 2, 0.15));
+    if (ratio >= 0.3) G.fx.slowmo('bigHit');
     G.fx.num(b.x * G.CELL, (b.y - b.h) * G.CELL - 4, dmg, false, [255, 90, 70]);
     G.fx.spark(b.x * G.CELL, (b.y - 0.9) * G.CELL, -s, 10, [255, 90, 60]);
-    if (this.hp <= 0) { this.hp = 0; this.rally = 0; this.state = 'dead'; this.deadT = 0; G.fx.slow(1, 0.3); G.fx.shards(b.x * G.CELL, (b.y - 0.8) * G.CELL, 30, [232, 226, 212]); }
+    if (this.hp <= 0) { this.hp = 0; this.rally = 0; this.state = 'dead'; this.deadT = 0; G.fx.slowmo('death'); G.fx.shards(b.x * G.CELL, (b.y - 0.8) * G.CELL, 30, [232, 226, 212]); }
     return true;
   }
 };
