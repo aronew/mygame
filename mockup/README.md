@@ -16,6 +16,9 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 | Roll (invulnerable) | Shift, L or C | B, RB or RT |
 | Ground pound | S + attack in the air | down + X |
 | Drop through planks | S + jump | down + A |
+| Fall faster | hold S while falling | hold down |
+| Cancel a roll | attack or jump late in the roll | X or A |
+| Art look | G | |
 | Ladder | W / S | up / down |
 | Flask | E or Q | Y |
 | Restart | R | |
@@ -55,6 +58,26 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 | `js/hud.js` | On-screen UI |
 | `js/game.js` | Game state and camera |
 | `js/main.js` | Startup and the main loop |
+
+## Feel
+
+Measured with scripted input (`feel` numbers, 60 Hz):
+
+| Measure | Now | Before the feel pass |
+|---|---|---|
+| Run start to 90% speed | 0.15 s | 0.50 s |
+| Turnaround to 90% speed | 0.13 s | 0.73 s |
+| Full / tap / double jump height | 1.93 / 1.17 / 3.84 cells | 1.91 / 1.17 / 3.78 |
+| Ghoul killed by holding a combo | 1.3 s | never (knockback broke the string) |
+| Attack or jump pressed during a roll | cancels out of the roll | dropped |
+
+What makes up the feel:
+- Attacks step in toward the nearest enemy in front, so strings stay in range.
+- Light hits hold the target in a short hitstun; the finisher knocks it back.
+- A combo continues if you attack within 0.28 s after a swing ends.
+- Hits freeze for 3 to 8 frames by weight, kick the camera and flash an impact star.
+- Jumps hang briefly at the top while jump is held; holding down falls faster.
+- Two air swings per jump float the hero for a moment.
 
 The logic runs at a fixed 60 Hz. The movement numbers come from the level kit's
 30 Hz values, converted to 60 Hz.

@@ -1,13 +1,21 @@
 'use strict';
 // Game feel: hitstop, slow motion, screen shake, particles, damage numbers, slashes, afterimages.
 G.fx = {
-  parts: [], nums: [], slashes: [], ghosts: [], rings: [],
-  hitstop: 0, slowT: 0, slowK: 1, trauma: 0, sx: 0, sy: 0, hurt: 0, flash: 0,
-  reset() { this.parts.length = this.nums.length = this.slashes.length = this.ghosts.length = this.rings.length = 0; this.hitstop = this.slowT = this.trauma = this.hurt = this.flash = 0; },
+  parts: [], nums: [], slashes: [], ghosts: [], rings: [], impacts: [],
+  hitstop: 0, slowT: 0, slowK: 1, trauma: 0, sx: 0, sy: 0, hurt: 0, flash: 0, kx: 0, kvx: 0,
+  reset() { this.parts.length = this.nums.length = this.slashes.length = this.ghosts.length = this.rings.length = this.impacts.length = 0; this.kx = this.kvx = 0; this.hitstop = this.slowT = this.trauma = this.hurt = this.flash = 0; },
   stop(t) { this.hitstop = Math.max(this.hitstop, t * G.tune.hitstop); },
   slow(t, k) { this.slowT = Math.max(this.slowT, t); this.slowK = k; },
   shake(a) { this.trauma = Math.min(1, this.trauma + a * G.tune.shake); },
   scale() { return this.slowT > 0 ? this.slowK : 1; },
+  // Camera kick: a short shove in the hit direction that springs back (pixels).
+  kick(dir, px) { this.kvx += dir * px * 14 * G.tune.shake; },
+  // Impact star: a bright burst of streaks at the contact point for a few frames.
+  impact(x, y, dir, size, col) {
+    const n = 5 + Math.round(size * 2);
+    const rays = Array.from({ length: n }, (_, i) => ({ a: (dir > 0 ? 0 : Math.PI) + (i / (n - 1) - 0.5) * 2.4 + (Math.random() - 0.5) * 0.3, l: (7 + Math.random() * 7) * size }));
+    this.impacts.push({ x, y, t: 0, max: 0.09 + size * 0.02, size, col, rays });
+  },
   // Real-time update (runs through hitstop).
   real(dt) {
     this.slowT = Math.max(0, this.slowT - dt);
@@ -17,6 +25,9 @@ G.fx = {
     this.sy = (G.noise(0, t * 22, 2) - 0.5) * 2 * s;
     this.hurt = Math.max(0, this.hurt - dt * 2.5);
     this.flash = Math.max(0, this.flash - dt * 4);
+    // Kick spring (critically damped-ish), real time so it plays through hitstop.
+    this.kvx += -this.kx * 900 * dt; this.kvx *= Math.exp(-28 * dt); this.kx += this.kvx * dt;
+    for (let i = this.impacts.length - 1; i >= 0; i--) { const m = this.impacts[i]; m.t += dt; if (m.t > m.max) this.impacts.splice(i, 1); }
   },
   update(dt) {
     const lv = G.lv;
@@ -71,6 +82,17 @@ G.fx = {
       ctx.fillRect(Math.round(p.x - cx), Math.round(p.y - cy), p.size, p.size);
     }
     ctx.globalCompositeOperation = 'lighter';
+    for (const m of this.impacts) {
+      const k = m.t / m.max, x = m.x - cx, y = m.y - cy;
+      ctx.strokeStyle = G.css(m.col, 1 - k * 0.6); ctx.lineWidth = k < 0.4 ? 2 : 1;
+      ctx.beginPath();
+      for (const r of m.rays) {
+        const r0 = 2 + r.l * k * 0.8, r1 = r0 + r.l * (1 - k * 0.7);
+        ctx.moveTo(x + Math.cos(r.a) * r0, y + Math.sin(r.a) * r0); ctx.lineTo(x + Math.cos(r.a) * r1, y + Math.sin(r.a) * r1);
+      }
+      ctx.stroke();
+      if (k < 0.35) { ctx.fillStyle = G.css([255, 255, 255], 1 - k * 2); const s = Math.round(3 + m.size * 2); ctx.fillRect(Math.round(x - s / 2), Math.round(y - s / 2), s, s); }
+    }
     for (const r of this.rings) {
       const k = r.t / r.max;
       ctx.strokeStyle = G.css(r.col, (1 - k) * 0.8);

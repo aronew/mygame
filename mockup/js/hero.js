@@ -4,9 +4,10 @@
 const FX30 = 0.3, FY30 = 0.9;
 const FX = Math.sqrt(FX30), FY = Math.sqrt(FY30), BXF = Math.sqrt(0.82), BYF = Math.sqrt(0.94);
 G.SWINGS = [
-  { charge: 0.1, active: 0.07, rec: 0.2, pow: 25, reach: 1.8, hgt: 1.35, lunge: 0.06, snd: 'swing', arc: 0 },
-  { charge: 0.1, active: 0.07, rec: 0.2, pow: 30, reach: 1.8, hgt: 1.35, lunge: 0.06, snd: 'swing2', arc: 1 },
-  { charge: 0.2, active: 0.09, rec: 0.32, pow: 40, reach: 2.2, hgt: 1.75, lunge: 0.15, snd: 'swing3', arc: 2, fin: true },
+  // step: forward step in cells with nothing in reach; magnet: the most it will close toward a target.
+  { charge: 0.1, active: 0.07, rec: 0.2, pow: 25, reach: 1.8, hgt: 1.35, step: 0.22, magnet: 1.0, snd: 'swing', arc: 0 },
+  { charge: 0.1, active: 0.07, rec: 0.2, pow: 30, reach: 1.8, hgt: 1.35, step: 0.25, magnet: 1.0, snd: 'swing2', arc: 1 },
+  { charge: 0.2, active: 0.09, rec: 0.32, pow: 40, reach: 2.2, hgt: 1.75, step: 0.5, magnet: 1.4, snd: 'swing3', arc: 2, fin: true },
 ];
 
 G.Hero = class {
@@ -18,7 +19,7 @@ G.Hero = class {
       hp: 100, maxHp: 100, rally: 0, lastHit: -9, flasks: 2, maxFlasks: 2, state: 'free', face: 1, ramp: 0, lastDir: 0,
       coyote: 0, holdN: 99, airJumps: 1, dodgeCD: 0, inv: 0, lock: 0, atk: null, stun: 0, wasGround: true, fallFrom: y,
       sqx: 1, sqy: 1, vsx: 0, vsy: 0, mant: null, pound: null, drinkT: 0, deadT: 0, dodgeT: 0, ghostT: 0, ladderT: 0,
-      lean: 0, stepT: 0, inWater: false, flash: 0,
+      lean: 0, stepT: 0, inWater: false, flash: 0, comboT: 0, comboNext: 0, airStalls: 2,
     });
     this.scarf = Array.from({ length: 6 }, () => ({ x: x * G.CELL, y: (y - 1.3) * G.CELL, vx: 0, vy: 0 }));
   }
@@ -28,12 +29,12 @@ G.Hero = class {
   update(dt) {
     const T = G.tune, I = G.input, h = I.held, lv = G.lv, b = this.b;
     b.px = b.x; b.py = b.y;
-    for (const k of ['dodgeCD', 'inv', 'lock', 'coyote', 'stun', 'flash']) this[k] = Math.max(0, this[k] - dt);
+    for (const k of ['dodgeCD', 'inv', 'lock', 'coyote', 'stun', 'flash', 'comboT']) this[k] = Math.max(0, this[k] - dt);
     if (this.state === 'dead') { this.deadT += dt; if (this.deadT > 2.2) G.game.respawn(); return; }
 
     const dir = (h.right ? 1 : 0) - (h.left ? 1 : 0);
     const ground = G.grounded(b, lv, this.state === 'pound' || this.state === 'ladder');
-    if (ground) { this.coyote = T.coyote; this.airJumps = 1; if (!this.wasGround) this.land(); }
+    if (ground) { this.coyote = T.coyote; this.airJumps = 1; this.airStalls = 2; if (!this.wasGround) this.land(); }
     this.inWater = lv.at(Math.floor(b.x), Math.floor(b.y - 0.3)) === 4;
 
     // Rally pool drains after 0.3 s.
@@ -58,7 +59,7 @@ G.Hero = class {
       if (I.peek('attack', 0.25)) {
         I.take('attack', 0.25);
         if (!ground && h.down && this.heightAboveGround() >= 1.5) this.startPound();
-        else this.startSwing(0, dir);
+        else this.startSwing(this.comboT > 0 ? this.comboNext : 0, dir);
       } else if (ground && I.take('flask', 0.2) && this.flasks > 0 && this.hp < this.maxHp) {
         this.state = 'drink'; this.drinkT = 0; G.audio.play('flask');
       } else this.tryLadder(h, ground);
@@ -73,6 +74,18 @@ G.Hero = class {
         if (this.ghostT <= 0) { this.ghostT = 0.035; G.fx.ghosts.push({ x: b.x, y: b.y, t: 0, face: this.face }); }
         b.dx += G.acc60(T.dodgeDist / T.dodgeTime, FX30) * this.ddir * (ground ? 1 : 0.7);
         mul = 0;
+        // Cancels: jump out of the back 60% of a roll (momentum kept), attack out of the back 45%.
+        // Presses made during the roll are held for the whole roll, so nothing is dropped.
+        const k = this.dodgeT / this.dodgeLen, hold = this.dodgeLen + 0.05;
+        if (k >= 0.4 && I.peek('jump', hold) && (this.coyote > 0 || ground || this.airJumps > 0)) {
+          I.take('jump', hold); this.state = 'free'; this.inv = Math.min(this.inv, 0.06);
+          if (this.coyote > 0 || ground) this.jump(); else this.doubleJump();
+          b.dx *= 0.9; break;
+        }
+        if (k >= 0.55 && I.peek('attack', hold)) {
+          I.take('attack', hold); this.inv = Math.min(this.inv, 0.06); b.dx *= 0.55;
+          this.startSwing(0, dir); break;
+        }
         if (this.dodgeT >= this.dodgeLen) {
           if (!this.extended && G.game.mobs.some(m => !m.dead && G.boxes(b, m.b))) { this.extended = true; this.dodgeLen += 0.1; this.inv = Math.max(this.inv, 0.12); }
           else { this.state = 'free'; b.dx *= 0.75; }
@@ -120,7 +133,7 @@ G.Hero = class {
     // ---- run ----
     if (this.state !== 'ladder' && this.state !== 'pound') {
       if (dir !== 0 && mul > 0) {
-        if (dir !== this.lastDir) this.ramp = 0;
+        if (dir !== this.lastDir) this.ramp = this.lastDir === -dir ? Math.min(this.ramp, 0.35) : 0;
         this.ramp += (1 - this.ramp) * (1 - Math.sqrt(1 - T.runRamp));
         b.dx += G.acc60(T.runSpeed, FX30) * this.ramp * dir * mul * (this.inWater ? 0.7 : 1);
         if (this.state === 'free') this.face = dir;
@@ -134,7 +147,13 @@ G.Hero = class {
     if (b.hitWall && b.hitWall === dir && this.state === 'free' && this.lock <= 0) this.tryMantle(dir, ground);
     if (this.state === 'mantle') { this.post(dt, true); return; }
     b.dx *= FX; b.bx *= BXF;
-    if (gravity && !G.grounded(b, lv, noOneWay)) b.dy += this.g60 * (this.inWater ? 0.6 : 1);
+    if (gravity && !G.grounded(b, lv, noOneWay)) {
+      let g = this.g60 * (this.inWater ? 0.6 : 1);
+      if (this.state === 'free' && h.jump && Math.abs(b.dy) < 0.045) g *= T.apexHang;      // hang at the top while jump is held
+      if (this.state === 'free' && h.down && b.dy > 0) g *= T.fastFall;                    // hold down to drop faster
+      if (this.state === 'attack' && this.atk.phase !== 'rec' && this.atk.air) g *= 0.3;  // air swings float briefly
+      b.dy += g;
+    }
     if (this.state !== 'ladder' && this.holdN < 6) { if (h.jump || this.holdN < 2) { b.dy -= T.jumpHold; this.holdN++; } else this.holdN = 99; }
     const landed = G.moveY(b, lv, b.dy + b.by, noOneWay);
     if (b.hitCeil) { if (!this.cornerNudge()) { b.dy = 0; this.holdN = 99; } }
@@ -251,9 +270,24 @@ G.Hero = class {
   }
   startSwing(i, dir) {
     if (dir) this.face = dir;
-    this.state = 'attack';
-    this.atk = { i, t: 0, phase: 'charge', hit: new Set() };
+    const b = this.b, air = !G.grounded(b, G.lv);
+    this.state = 'attack'; this.comboT = 0;
+    this.atk = { i, t: 0, phase: 'charge', hit: new Set(), air: air && this.airStalls > 0 };
+    if (this.atk.air) { this.airStalls--; b.dy = Math.min(b.dy, 0.02); }
     this.lean = -0.6;
+  }
+  // The nearest enemy in front within reach of a magnet step, or null.
+  target(sw) {
+    const b = this.b, f = this.face;
+    let best = null, bd = 1e9;
+    for (const m of G.game.mobs) {
+      if (m.dead) continue;
+      const gap = (m.b.x - b.x) * f - (m.b.w + b.w) / 2;
+      if (gap < -0.6 || gap > sw.reach - 0.1 + sw.magnet * G.tune.lunge) continue;
+      if (m.b.y - m.b.h > b.y + 0.2 || m.b.y < b.y - b.h - 0.4) continue;
+      if (gap < bd) { bd = gap; best = m; }
+    }
+    return best ? { m: best, gap: bd } : null;
   }
   updateAttack(dt, dir, ground) {
     const a = this.atk, sw = G.SWINGS[a.i], b = this.b;
@@ -263,7 +297,10 @@ G.Hero = class {
       this.lean = G.lerp(this.lean, -1, 0.3);
       if (a.t >= sw.charge) {
         a.phase = 'active'; a.t = 0; this.lean = 1.4;
-        if (ground) b.dx += this.face * sw.lunge;
+        // Step in: close to striking distance of the nearest enemy in front, or a small step forward.
+        const tg = this.target(sw);
+        const want = tg ? G.clamp(tg.gap - 0.3, 0, sw.magnet * G.tune.lunge) : sw.step * Math.min(1, G.tune.lunge);
+        if (want > 0.01) b.dx = this.face * want * (1 - FX);
         G.fx.slashes.push({ hero: this, arc: sw.arc, face: this.face, t: 0, max: 0.16 + (sw.fin ? 0.06 : 0) });
         G.audio.play(sw.snd);
         this.sqx = 1.12; this.sqy = 0.92;
@@ -276,7 +313,7 @@ G.Hero = class {
       mul = ground ? 0.45 : 0.8;
       this.lean = G.lerp(this.lean, 0, 0.2);
       if (a.i < 2 && a.t > sw.rec * 0.25 && G.input.peek('attack', 0.32)) { G.input.take('attack', 0.32); this.startSwing(a.i + 1, dir); return 0.1; }
-      if (a.t >= sw.rec) { this.state = 'free'; this.atk = null; this.lean = 0; }
+      if (a.t >= sw.rec) { this.state = 'free'; this.atk = null; this.lean = 0; if (a.i < 2) { this.comboT = 0.28; this.comboNext = a.i + 1; } }
     }
     return mul;
   }
@@ -300,9 +337,11 @@ G.Hero = class {
     const killed = m.hurt(dmg, dir, { fin, crit, pound: isPound });
     const hx = (m.b.x - dir * m.b.w * 0.3) * G.CELL, hy = (m.b.y - m.b.h * 0.55) * G.CELL;
     G.fx.spark(hx, hy, dir, crit ? 16 : fin ? 12 : 8, crit ? [255, 230, 120] : [255, 245, 220]);
+    G.fx.impact(hx, hy, dir, killed || crit ? 2 : fin ? 1.5 : 1, crit ? [255, 226, 120] : [255, 250, 235]);
     G.fx.num(hx, hy - 10, dmg, crit, crit ? [255, 214, 70] : [255, 255, 255]);
-    G.fx.stop(killed ? 0.11 : crit ? 0.09 : fin ? 0.075 : 0.045);
-    G.fx.shake(killed ? 0.3 : crit ? 0.28 : fin ? 0.2 : 0.11);
+    G.fx.stop(killed ? 0.13 : crit ? 0.1 : fin ? 0.09 : 0.05);
+    G.fx.shake(killed ? 0.3 : crit ? 0.26 : fin ? 0.2 : 0.09);
+    G.fx.kick(dir, killed ? 6 : crit ? 5 : fin ? 4 : 2);
     G.audio.play(crit ? 'crit' : 'hit', fin ? 1.2 : 1);
     if (killed) { G.audio.play('kill'); G.fx.slow(0.18, 0.35); this.kills++; }
     if (this.rally > this.hp) this.hp = Math.min(this.rally, this.hp + Math.min(dmg * 0.12, this.maxHp * 0.2));

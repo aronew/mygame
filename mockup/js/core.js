@@ -72,13 +72,13 @@ G.acc60 = (cellsPerSec, f30) => (cellsPerSec / 60) * (1 - Math.sqrt(f30));
 // Live-tunable feel values (the tuning panel edits these).
 G.TUNE_DEFAULT = {
   runSpeed: 9.86,      // cells/s steady run
-  runRamp: 0.15,       // 30 Hz ramp lerp
+  runRamp: 0.5,        // 30 Hz ramp lerp (the kit measured 0.15; raised for a snappier start)
   fall: 19.5,          // terminal fall, cells/s
   jump: 0.18,          // jump impulse, cells/step (60 Hz)
   jumpHold: 0.025,     // added per held step, 6 steps
   doubleJump: 0.325,
   coyote: 0.12,
-  jumpBuffer: 0.1,
+  jumpBuffer: 0.13,
   dodgeTime: 0.4,
   dodgeDist: 6,        // cells
   dodgeCooldown: 0.37,
@@ -88,14 +88,20 @@ G.TUNE_DEFAULT = {
   enemyDamage: 1,
   enemyAggro: 1,
   ladderSpeed: 6,      // cells/s climbing
+  apexHang: 0.5,       // gravity multiplier near the top of a held jump
+  fastFall: 1.7,       // gravity multiplier while holding down in a fall
+  lunge: 1,            // attack step-in strength (0 = none)
+  hitKnock: 1,         // enemy knockback multiplier
   view: 30,            // cells across the screen (camera distance)
 };
 G.tune = Object.assign({}, G.TUNE_DEFAULT);
 try {
   const saved = JSON.parse(localStorage.getItem('saltcellars.tune') || 'null');
-  if (saved) for (const k in G.tune) if (typeof saved[k] === 'number') G.tune[k] = saved[k];
+  // Values saved before the feel pass (no _v) keep everything except the defaults that changed.
+  const stale = saved && saved._v !== 2 ? ['runRamp', 'jumpBuffer'] : [];
+  if (saved) for (const k in G.tune) if (typeof saved[k] === 'number' && !stale.includes(k)) G.tune[k] = saved[k];
 } catch (e) { /* storage may be unavailable */ }
 // Camera distance: the view is `cells` wide at 16:9. Fewer cells = closer camera, bigger hero.
 G.setView = cells => { G.W = Math.round(cells) * G.CELL; G.H = Math.round(G.W * 9 / 16); };
 G.setView(G.tune.view);
-G.saveTune = () => { try { localStorage.setItem('saltcellars.tune', JSON.stringify(G.tune)); } catch (e) {} };
+G.saveTune = () => { try { localStorage.setItem('saltcellars.tune', JSON.stringify(Object.assign({ _v: 2 }, G.tune))); } catch (e) {} };

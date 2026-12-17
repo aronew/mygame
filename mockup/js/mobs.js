@@ -76,7 +76,7 @@ G.Mob = class {
 
     if (this.skill) { this.updateSkill(dt, hero, ground); return; }
     this.lean = G.lerp(this.lean, 0, 0.2);
-    if (this.lockT > 0) return;
+    if (this.lockT > 0 || this.micro > 0) return;
     if (this.turnT > 0) { this.turnT -= dt; if (this.turnT <= 0) this.face = this.pendingFace; return; }
 
     if (this.aggro) {
@@ -175,10 +175,16 @@ G.Mob = class {
       }
     }
     const armour = k && !k.phase && k.s.charge - k.t < 0.52;
-    if (!armour) { this.b.bx = dir * (o.fin ? 0.3 : 0.14) * this.def.kb; this.micro = 0.1; }
+    // Light hits hold the target in place (short hitstun, little push) so combos connect;
+    // the finisher knocks it back with a small pop.
+    if (!armour) {
+      const kb = this.def.kb * G.tune.hitKnock;
+      this.b.bx = dir * (o.fin ? 0.32 : 0.05) * kb; this.micro = o.fin ? 0.35 : 0.22;
+      if (o.fin && this.def.kb >= 1) this.b.dy = Math.min(this.b.dy, -0.1);
+    }
     if (this.hp <= 0) {
       this.hp = 0; this.dead = true; this.deadT = 0; this.skill = null;
-      this.b.bx = dir * 0.35 * Math.max(0.5, this.def.kb); this.b.dy = -0.22;
+      this.b.bx = dir * 0.45 * Math.max(0.5, this.def.kb); this.b.dy = -0.28;
       const cx = this.b.x * G.CELL, cy = (this.b.y - this.b.h * 0.5) * G.CELL;
       G.fx.shards(cx, cy, this.def.elite ? 40 : 22, [214, 92, 70]); G.fx.shards(cx, cy, 12); G.fx.glowBurst(cx, cy, 18, [255, 200, 120]);
       return true;

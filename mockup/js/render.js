@@ -46,7 +46,7 @@ G.R = {
   draw(alpha) {
     const ctx = this.ctx, W = G.W, H = G.H, C = G.CELL, game = G.game, lv = G.lv, world = G.world, bd = G.backdrop;
     const cam = game.cam;
-    const camX = Math.round(G.lerp(cam.px, cam.x, alpha) + G.fx.sx), camY = Math.round(G.lerp(cam.py, cam.y, alpha) + G.fx.sy);
+    const camX = Math.round(G.lerp(cam.px, cam.x, alpha) + G.fx.sx + G.fx.kx), camY = Math.round(G.lerp(cam.py, cam.y, alpha) + G.fx.sy);
     this.camX = camX; this.camY = camY;
     const lights = this.gather(camX, camY);
 

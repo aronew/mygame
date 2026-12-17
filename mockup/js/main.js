@@ -11,6 +11,8 @@
     ['dodgeCooldown', 'Roll cooldown', 0, 1, 0.01, 's'], ['attackSpeed', 'Attack speed', 0.5, 2, 0.05, '×'],
     ['hitstop', 'Hitstop', 0, 3, 0.1, '×'], ['shake', 'Screen shake', 0, 3, 0.1, '×'],
     ['enemyDamage', 'Enemy damage', 0, 3, 0.1, '×'], ['enemyAggro', 'Enemy sight', 0.3, 2, 0.05, '×'],
+    ['apexHang', 'Apex hang', 0.2, 1, 0.05, '× gravity'], ['fastFall', 'Fast fall', 1, 3, 0.05, '× gravity'],
+    ['lunge', 'Attack step-in', 0, 2, 0.05, '×'], ['hitKnock', 'Enemy knockback', 0, 3, 0.05, '×'],
     ['ladderSpeed', 'Ladder speed', 2, 14, 0.5, 'cells/s'], ['view', 'Camera width', 24, 40, 1, 'cells'],
   ];
 
