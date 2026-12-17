@@ -42,21 +42,21 @@ G.hud = {
     if (g.hintT > 0 && G.input.device !== 'touch') {
       ctx.globalAlpha = Math.min(1, g.hintT);
       const s = G.input.device === 'pad' ? 'stick move   A jump   X attack   B roll   Y flask   down+X slam'
-        : 'A D move   K jump   J attack   L roll   E flask   S+J slam   T tune';
+        : 'A D move   K jump   J attack   L roll   E flask   S+J slam   ' + (G.lv.rooms ? 'Tab map' : 'T tune');
       this.text(ctx, s, W / 2, H - 12, '#d8e6e4', 'center');
       ctx.globalAlpha = 1;
     }
     if (h.state === 'dead') {
       ctx.fillStyle = `rgba(0,0,0,${Math.min(0.6, h.deadT * 0.5)})`; ctx.fillRect(0, 0, W, H);
       this.text(ctx, 'You fell', W / 2, H / 2 - 4, '#f4ead8', 'center', 16);
-      this.text(ctx, g.waystone.lit ? 'rising at the waystone' : 'rising at the entrance', W / 2, H / 2 + 12, '#9fb8bc', 'center');
+      this.text(ctx, g.litWay ? 'rising at the waystone' : 'rising at the entrance', W / 2, H / 2 + 12, '#9fb8bc', 'center');
     }
     if (g.done) {
       ctx.fillStyle = 'rgba(2,8,10,0.72)'; ctx.fillRect(0, 0, W, H);
       this.text(ctx, 'Salt Cellars cleared', W / 2, H / 2 - 44, '#bff7e0', 'center', 16);
       this.text(ctx, `time ${mm}:${ss}    enemies ${dead}/${total}    hits taken ${h.hitsTaken}`, W / 2, H / 2 - 16, '#e8e2d4', 'center');
       this.text(ctx, 'next biome: Lantern Fen', W / 2, H / 2 + 12, '#6cf0c0', 'center');
-      this.text(ctx, 'press R or Restart to play again', W / 2, H / 2 + 44, '#9fb8bc', 'center');
+      this.text(ctx, G.lv.kind === 'gen' ? 'press N for a new level, R to replay this one' : 'press R or Restart to play again', W / 2, H / 2 + 44, '#9fb8bc', 'center');
     }
     if (g.paused && !g.done) {
       ctx.fillStyle = 'rgba(2,6,10,0.6)'; ctx.fillRect(0, 0, W, H);

@@ -15,10 +15,12 @@ G.SWINGS = [
 G.COMBO_MEMORY = 1.0; // the chain resets this long after a strike ends, and at once on a roll
 
 G.Hero = class {
-  constructor(x, y) { this.b = new G.Body(x, y, 0.75, 1.625); this.spawn(x, y); this.kills = 0; this.hitsTaken = 0; }
+  constructor(x, y) { this.b = new G.Body(x, y, 0.75, G.Hero.H); this.spawn(x, y); this.kills = 0; this.hitsTaken = 0; }
+  // Room to stand up here (a roll ducks the box to fit 1-cell crawl gaps).
+  canStand() { const b = this.b; return !G.overlapSolid(G.lv, b.x - b.w / 2, b.y - G.Hero.H, b.x + b.w / 2, b.y - 0.01); }
   spawn(x, y) {
     const b = this.b;
-    Object.assign(b, { x, y, px: x, py: y, dx: 0, dy: 0, bx: 0, by: 0, dropRow: -1 });
+    Object.assign(b, { x, y, px: x, py: y, dx: 0, dy: 0, bx: 0, by: 0, dropRow: -1, h: G.Hero.H });
     Object.assign(this, {
       hp: 100, maxHp: 100, rally: 0, lastHit: -9, flasks: 2, maxFlasks: 2, state: 'free', face: 1, ramp: 0, lastDir: 0,
       coyote: 0, holdN: 99, airJumps: 1, dodgeCD: 0, inv: 0, lock: 0, atk: null, stun: 0, wasGround: true, fallFrom: y,
@@ -35,6 +37,7 @@ G.Hero = class {
     b.px = b.x; b.py = b.y;
     for (const k of ['dodgeCD', 'inv', 'lock', 'coyote', 'stun', 'flash', 'comboT']) this[k] = Math.max(0, this[k] - dt);
     if (this.state === 'dead') { this.deadT += dt; if (this.deadT > 2.2) G.game.respawn(); return; }
+    if (this.state !== 'dodge' && b.h !== G.Hero.H && this.canStand()) b.h = G.Hero.H;
 
     const dir = (h.right ? 1 : 0) - (h.left ? 1 : 0);
     const ground = G.grounded(b, lv, this.state === 'pound' || this.state === 'ladder');
@@ -83,13 +86,16 @@ G.Hero = class {
         mul = 0;
         // Cancels: jump out of the back 60% of a roll (momentum kept), attack out of the back 45%.
         // Presses made during the roll are held for the whole roll, so nothing is dropped.
+        // Under a crawl gap the roll carries on until there is room to stand, and nothing cancels it.
+        const low = !this.canStand();
+        if (low) { this.inv = Math.max(this.inv, 0.06); if (this.dodgeT >= this.dodgeLen - dt) this.dodgeLen = this.dodgeT + dt; if (!ground) this.ddir = this.ddir || this.face; }
         const k = this.dodgeT / this.dodgeLen, hold = this.dodgeLen + 0.05;
-        if (k >= 0.4 && I.peek('jump', hold) && (this.coyote > 0 || ground || this.airJumps > 0)) {
+        if (!low && k >= 0.4 && I.peek('jump', hold) && (this.coyote > 0 || ground || this.airJumps > 0)) {
           I.take('jump', hold); this.state = 'free'; this.inv = Math.min(this.inv, 0.06);
           if (this.coyote > 0 || ground) this.jump(); else this.doubleJump();
           b.dx *= 0.9; break;
         }
-        if (k >= 0.55 && I.peek('attack', hold)) {
+        if (!low && k >= 0.55 && I.peek('attack', hold)) {
           I.take('attack', hold); this.inv = Math.min(this.inv, 0.06); b.dx *= 0.55;
           this.startSwing(0, dir); break;
         }
@@ -185,7 +191,7 @@ G.Hero = class {
     if (ground && Math.abs(b.dx) > 0.08 && this.state === 'free') { this.stepT -= dt; if (this.stepT <= 0) { this.stepT = 0.26; G.audio.play('step'); if (Math.random() < 0.5) G.fx.dust(b.x * G.CELL - this.face * 4, b.y * G.CELL, 1, 0.4); } }
     // Water entry.
     const inW = lv.at(Math.floor(b.x), Math.floor(b.y - 0.3)) === 4;
-    if (inW && !this.wasInWater) { G.audio.play('splash'); for (let i = 0; i < 14; i++) G.fx.p({ x: b.x * G.CELL + (Math.random() - 0.5) * 10, y: 46 * G.CELL - 1, vx: (Math.random() - 0.5) * 120, vy: -80 - Math.random() * 140, life: 0.5, max: 0.5, size: 1, col: [150, 220, 220], grav: 600 }); }
+    if (inW && !this.wasInWater) { let sy = Math.floor(b.y - 0.3); while (sy > 0 && lv.at(Math.floor(b.x), sy - 1) === 4) sy--; G.audio.play('splash'); for (let i = 0; i < 14; i++) G.fx.p({ x: b.x * G.CELL + (Math.random() - 0.5) * 10, y: sy * G.CELL - 1, vx: (Math.random() - 0.5) * 120, vy: -80 - Math.random() * 140, life: 0.5, max: 0.5, size: 1, col: [150, 220, 220], grav: 600 }); }
     this.wasInWater = inW;
     // Scarf follows the neck.
     const nx = b.x * G.CELL - this.face * 3, ny = (b.y - 1.25) * G.CELL;
@@ -269,6 +275,7 @@ G.Hero = class {
   }
   startDodge(dir) {
     const b = this.b, T = G.tune;
+    b.h = G.Hero.Hroll;
     this.state = 'dodge'; this.atk = null; this.dodgeT = 0; this.comboT = 0; this.comboNext = 0; this.dodgeLen = T.dodgeTime; this.extended = false;
     this.ddir = dir || this.face; this.face = this.ddir;
     this.inv = Math.max(this.inv, T.dodgeTime + 0.02); this.dodgeCD = T.dodgeTime + T.dodgeCooldown;
@@ -332,6 +339,7 @@ G.Hero = class {
   }
   hitCheck(sw) {
     const box = this.hitBox(sw);
+    for (const k of G.game.chests) if (!k.open && k.kind !== 'fountain' && G.boxes(box, { x: k.x, y: k.y, w: 1.1, h: 0.8 })) { k.hit = 0.15; G.game.openChest(k); }
     for (const m of G.game.mobs) {
       if (m.dead || this.atk.hit.has(m) || !G.boxes(box, m.b)) continue;
       this.atk.hit.add(m);
@@ -402,3 +410,5 @@ G.Hero = class {
     return true;
   }
 };
+G.Hero.H = 1.625;     // standing box height in cells
+G.Hero.Hroll = 0.9;   // rolling: fits a 1-cell crawl gap

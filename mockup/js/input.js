@@ -13,7 +13,7 @@ G.input = {
     addEventListener('keydown', e => {
       if (e.target && /input|textarea|select/i.test(e.target.tagName)) return;
       const a = this.map[e.code];
-      if (a || e.code === 'Space') e.preventDefault();
+      if (a || e.code === 'Space' || (e.code === 'Tab' && !(e.target && e.target.closest && e.target.closest('#tune')))) e.preventDefault();
       G.audio.init();
       this.device = 'keyboard';
       if (e.repeat) return;
@@ -38,6 +38,8 @@ G.input = {
       now.left = b(14) || ax < -0.35 ? 1 : 0; now.right = b(15) || ax > 0.35 ? 1 : 0;
       now.up = b(12) || ay < -0.55 ? 1 : 0; now.down = b(13) || ay > 0.55 ? 1 : 0;
       now.jump = b(0); now.attack = b(2); now.dodge = b(1) || b(5) || b(7); now.flask = b(3);
+      now.map = b(8);
+      if (now.map && !this.padPrev.map && G.onKey) G.onKey('Tab');
       for (const k of ['jump', 'attack', 'dodge', 'flask']) if (now[k] && !this.padPrev[k]) { this.press[k] = G.t; this.device = 'pad'; G.audio.init(); }
       if (Object.values(now).some(v => v)) this.device = 'pad';
     }

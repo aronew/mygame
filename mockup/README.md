@@ -13,17 +13,58 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 | Move | A / D or arrows | stick or d-pad |
 | Jump, double jump | Space, K or Z | A |
 | Attack (3-hit combo) | J, X or click | X |
-| Roll (invulnerable) | Shift, L or C | B, RB or RT |
+| Roll (invulnerable, fits under 1-cell gaps) | Shift, L or C | B, RB or RT |
 | Ground pound | S + attack in the air | down + X |
 | Drop through planks | S + jump | down + A |
 | Fall faster | hold S while falling | hold down |
 | Cancel a roll | attack or jump late in the roll | X or A |
 | Art look | G | |
+| Map | Tab | View / Back |
+| New generated level | N | |
+| Test hall / generated level | H | |
 | Ladder | W / S | up / down |
 | Flask | E or Q | Y |
 | Restart | R | |
 | Tuning panel | T or ` | |
 | Pause / mute | P or Esc / M | |
+
+## Levels
+
+By default you play a **generated level**, made the way the level kit makes
+them. The hand-built **test hall** is still there (H, or the Level button).
+
+- **Rooms.** `rooms/cellars.js` holds 144 original room templates made with
+  the level kit's template maker (group cellars, seed 11). A room only carries
+  collision, its doorways and markers (start, exits, waystones, chests,
+  fountains, elite and boss spots). The art is placed later, by rule.
+- **Stitching.** `js/levelgen.js` is a port of the kit's generator. A recipe
+  builds a room tree (about 17 rooms for `start`): a spine from the entrance
+  to the exits with side branches. Rooms are picked so their doorways line up
+  without overlaps, repeats are penalised, and the best of 5 maps is kept.
+  Unused doorways are walled over. Enemies are placed by the kit's budgets.
+- **Every level is proven playable.** The generator runs the kit's reach model
+  (the hero's measured jump, double jump, ledge grab, ladders, platforms and
+  roll gaps) from the start. Every room, every exit, every waystone and every
+  chest must be reachable. If a floor opening is too high to jump into, a ladder
+  is added in the shaft. If a level still fails, the next seed is used.
+- **Stricter rooms.** The kit's room maker checks doorway-to-doorway paths
+  only. Our library was rebuilt with a stricter check as well: every mix of
+  random blocks, floor openings tried one column at a time, and the start and
+  pickups able to reach every doorway. Without it, about 2 in 3 stitched levels
+  had a room you couldn't get to.
+- **Dressing.** `js/gendress.js` turns markers into the start, exit doors,
+  waystones, chests and fountains. It then dresses the level by reading the
+  grid: wall lamps over floor runs, hanging lanterns under high ceilings, salt
+  crystals, arches onto the parallax, pipes, foreground silhouettes and grates.
+  Both art looks use it.
+- **Map.** Tab shows the rooms you have visited: blue on navy with white
+  outlines, plus you, waystones, chests and exits.
+- **Links.** The URL hash keeps the level: `#seed=123`, `#hall`, and `#sewer`
+  for the tileset look, combined with `&` (for example `#sewer&seed=123`).
+
+Not in yet: spikes and traps, shops and merchants, key and ability gates (left
+open), hidden doors, breakable floors, teleporting between waystones, and gold
+(paid chests are free for now).
 
 ## How the art works
 
@@ -45,7 +86,10 @@ Open `index.html` in a browser. There is no build step and nothing to install.
 | `js/core.js` | Shared helpers and the default tuning values |
 | `js/biome.js` | Palettes for the biomes |
 | `js/paint.js` | The luma and material painter |
-| `js/level.js` | The level layout |
+| `js/level.js` | The level structure and the hand-built test hall |
+| `rooms/cellars.js` | Room templates for generated levels |
+| `js/levelgen.js` | The level kit's generator, ported: room tree, stitching, enemy placement, reach check |
+| `js/gendress.js` | Turns a generated level into a playable, dressed level |
 | `js/decor.js` | Paints the world |
 | `js/backdrop.js` | Parallax layers |
 | `js/render.js` | Lighting and the frame pipeline |

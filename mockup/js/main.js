@@ -30,8 +30,41 @@
   // Art looks: 'painted' (code-painted Salt Cellars) or 'tiles' (the Gemini sewer tileset).
   const bdCache = {};
   const backdrop = () => { const k = G.look + ':' + G.W; return bdCache[k] || (bdCache[k] = G.buildBackdrop(G.lv)); };
+  // The URL hash holds the look and the level: #sewer, #hall, #seed=123, combined with '&'.
+  const hashParts = () => location.hash.slice(1).split('&').filter(Boolean);
+  const writeHash = () => {
+    const parts = [];
+    if (G.look === 'tiles') parts.push('sewer');
+    if (G.levelSpec) parts.push(G.levelSpec.kind === 'hall' ? 'hall' : 'seed=' + G.levelSpec.seed);
+    try { history.replaceState(null, '', parts.length ? '#' + parts.join('&') : location.pathname + location.search); } catch (e) { /* not allowed here */ }
+  };
+  // Levels: 'gen' (stitched from room templates by the level kit's generator) or 'hall' (the hand-built test hall).
+  const newSeed = () => 1 + Math.floor(Math.random() * 999999);
+  const pickLevel = data => {
+    const parts = hashParts();
+    if (parts.includes('hall')) return { kind: 'hall' };
+    const sp = parts.find(p => p.startsWith('seed='));
+    if (sp && +sp.slice(5) > 0) return { kind: 'gen', seed: Math.floor(+sp.slice(5)) };
+    if (data && data.level && (data.level.kind === 'hall' || data.level.seed > 0)) return data.level;
+    try { const v = JSON.parse(localStorage.getItem('saltcellars.level')); if (v && (v.kind === 'hall' || v.seed > 0)) return v; } catch (e) { /* none saved */ }
+    return { kind: 'gen', seed: newSeed() };
+  };
+  const loadLevel = spec => {
+    let lv = null;
+    if (spec.kind === 'gen') {
+      try { lv = G.buildGenLevel(spec.seed); } catch (err) { console.warn('level generator failed: ' + err.message); }
+      if (lv) spec = { kind: 'gen', seed: lv.seed };
+    }
+    if (!lv) { lv = G.buildLevel(); spec = { kind: 'hall' }; }
+    G.lv = lv; G.levelSpec = spec;
+    G.worlds = { painted: G.paintWorld(lv) };
+    for (const k in bdCache) delete bdCache[k];
+    G.R.map = null;
+    try { localStorage.setItem('saltcellars.level', JSON.stringify(spec)); } catch (e) { /* storage may be off */ }
+    const b = document.getElementById('b-level'); if (b) b.textContent = spec.kind === 'hall' ? 'Level: test hall' : 'Level: generated #' + spec.seed;
+  };
   const pickLook = data => {
-    if (location.hash === '#sewer') return 'tiles';
+    if (hashParts().includes('sewer')) return 'tiles';
     if (data && (data.look === 'tiles' || data.look === 'painted')) return data.look;
     try { return localStorage.getItem('saltcellars.look') === 'tiles' ? 'tiles' : 'painted'; } catch (e) { return 'painted'; }
   };
@@ -44,9 +77,29 @@
     G.backdrop = backdrop(); G.R.init(cv);
     const b = document.getElementById('b-look'); if (b) b.textContent = look === 'tiles' ? 'Art: your tileset' : 'Art: painted';
     try { localStorage.setItem('saltcellars.look', look); } catch (e) { /* storage may be off */ }
-    try { history.replaceState(null, '', look === 'tiles' ? '#sewer' : location.pathname + location.search); } catch (e) { /* not allowed here */ }
+    writeHash();
   };
   const toggleLook = () => applyLook(G.look === 'tiles' ? 'painted' : 'tiles');
+  // Switching level rebuilds both worlds and the backdrop; it takes a moment, so say so first.
+  let switching = false;
+  const switchLevel = spec => {
+    if (switching) return;
+    switching = true;
+    const note = document.createElement('div'); note.id = 'loading'; note.textContent = spec.kind === 'hall' ? 'building the test hall…' : 'stitching a new level…';
+    stage.appendChild(note);
+    requestAnimationFrame(() => setTimeout(() => {
+      const t0 = performance.now();
+      loadLevel(spec); applyLook(G.look); G.game.init();
+      G.bootMs = Math.round(performance.now() - t0);
+      note.remove(); switching = false; G.started = true; document.getElementById('start').classList.add('gone'); cv.focus();
+    }, 30));
+  };
+  const newLevel = () => switchLevel({ kind: 'gen', seed: newSeed() });
+  const toggleLevel = () => switchLevel(G.levelSpec.kind === 'hall' ? { kind: 'gen', seed: newSeed() } : { kind: 'hall' });
+  const toggleMap = () => {
+    if (G.lv.rooms) G.game.mapOpen = !G.game.mapOpen;
+    else G.game.banner = { text: 'No map in the test hall', sub: 'the map is for generated levels: press N', t: 0 };
+  };
   // Rebuild what depends on the view size after the camera width changes.
   let viewT = 0;
   const rebuildView = () => {
@@ -85,6 +138,10 @@
     if (code === 'KeyR') restart();
     else if (code === 'KeyT' || code === 'Backquote') toggleTune();
     else if (code === 'KeyG') toggleLook();
+    else if (code === 'KeyN') newLevel();
+    else if (code === 'KeyH') toggleLevel();
+    else if (code === 'Tab') toggleMap();
+    else if (code === 'Escape' && G.game.mapOpen) G.game.mapOpen = false;
     else if (code === 'KeyP' || code === 'Escape') G.game.paused = !G.game.paused;
     else if (code === 'KeyM') { G.audio.on = !G.audio.on; document.getElementById('b-sound').textContent = G.audio.on ? 'Sound on' : 'Sound off'; }
   };
@@ -93,11 +150,15 @@
     const msg = document.getElementById('loading');
     requestAnimationFrame(() => setTimeout(() => {
       const t0 = performance.now();
-      G.lv = G.buildLevel();
-      G.worlds = { painted: G.paintWorld(G.lv) };
+      loadLevel(pickLevel(data));
       applyLook(pickLook(data));
       G.game.init();
-      if (data && data.hero && typeof data.hero.x === 'number') { G.game.hero.spawn(data.hero.x, data.hero.y); G.game.waystone.lit = !!data.lit; G.game.snapCam(); }
+      const same = data && data.level && data.level.kind === G.levelSpec.kind && data.level.seed === G.levelSpec.seed;
+      if (same && data.hero && typeof data.hero.x === 'number') {
+        G.game.hero.spawn(data.hero.x, data.hero.y);
+        if (Array.isArray(data.lit)) data.lit.forEach((l, i) => { if (G.game.waystones[i]) G.game.waystones[i].lit = !!l; });
+        G.game.snapCam();
+      }
       G.bootMs = Math.round(performance.now() - t0);
       G.input.init(stage);
       for (const btn of document.querySelectorAll('[data-act]')) G.input.bindTouch(btn, btn.dataset.act);
@@ -108,13 +169,16 @@
       document.getElementById('b-restart').onclick = restart;
       document.getElementById('b-tune').onclick = toggleTune;
       document.getElementById('b-look').onclick = toggleLook;
+      document.getElementById('b-level').onclick = toggleLevel;
+      document.getElementById('b-new').onclick = newLevel;
+      document.getElementById('b-map').onclick = toggleMap;
       document.getElementById('tune-close').onclick = toggleTune;
       document.getElementById('b-sound').onclick = () => G.onKey('KeyM');
       document.getElementById('b-full').onclick = async () => {
         try { if (document.fullscreenElement) await document.exitFullscreen(); else await stage.requestFullscreen(); } catch (e) { /* not allowed here */ }
       };
       addEventListener('resize', fit); document.addEventListener('fullscreenchange', fit); fit();
-      window.claude?.hot?.snapshot?.(() => ({ hero: { x: G.game.hero.b.x, y: G.game.hero.b.y }, lit: G.game.waystone.lit, look: G.look }));
+      window.claude?.hot?.snapshot?.(() => ({ hero: { x: G.game.hero.b.x, y: G.game.hero.b.y }, lit: G.game.waystones.map(w => w.lit), look: G.look, level: G.levelSpec }));
       let last = performance.now(), acc = 0, fpsT = 0, frames = 0;
       const frame = now => {
         const real = Math.min(0.1, (now - last) / 1000); last = now;

@@ -12,6 +12,11 @@ G.Level = class {
     this.pillars = [];                      // architectural columns painted over holes: {x, w} px + room span
     this.lamps = []; this.lanterns = []; this.crystals = []; this.grates = [];
     this.fg = []; this.spawns = []; this.mobs = [];
+    this.roll = new Uint8Array(w * h);      // roll-only gaps: one cell tall, passable only rolling
+    this.doors = []; this.waystones = []; this.chests = []; this.pools = [];
+    // Hand-placed architecture (the hall uses these; generated levels mostly leave them empty).
+    this.courses = []; this.niches = []; this.pipes = []; this.vpipes = []; this.tilePipes = []; this.rings = [];
+    this.deepY = Infinity; this.zones = null; this.rooms = null; this.busy = [];
     this.pw = w * G.CELL; this.ph = h * G.CELL;
   }
   at(x, y) { return x < 0 || y < 0 || x >= this.w || y >= this.h ? 1 : this.c[y * this.w + x]; }
@@ -34,8 +39,10 @@ G.Level = class {
   }
 };
 
+// The hand-built test hall.
 G.buildLevel = () => {
   const C = G.CELL, lv = new G.Level(112, 50);
+  lv.kind = 'hall';
 
   // A: entrance hall, lit by one skylight.
   lv.carve(2, 9, 32, 16);
@@ -80,9 +87,35 @@ G.buildLevel = () => {
   lv.lanterns.push({ x: 27, y: 9, len: 4 }, { x: 67, y: 5, len: 5.5 }, { x: 86.5, y: 5, len: 3.5 }, { x: 75, y: 36, len: 2.5 }, { x: 97, y: 36, len: 2 });
   lv.crystals.push({ x: 32, y: 25, s: 1 }, { x: 64.5, y: 31, s: 1.2 }, { x: 85, y: 12, s: 0.9 }, { x: 59.5, y: 46, s: 1.3 }, { x: 52.5, y: 22, s: 0.6 });
   lv.grates.push({ x: 95, y: 46, w: 2 }, { x: 100, y: 46, w: 2 });
-  lv.door = { x: 105, y: 41, w: 3, h: 5 };
-  lv.waystone = { x: 51.5, y: 22 };
+  lv.doors.push({ x: 105, y: 41, w: 3, h: 5 });
+  lv.waystones.push({ x: 51.5, y: 22 });
   lv.start = { x: 4.5, y: 21 };
+  lv.pools.push({ x: 66, y: 46, w: 15, h: 2 });
+  // Architecture painted on the back wall: string courses (px), niches with jars (px), pipes.
+  lv.courses.push([48 * C, 94 * C, Math.round(21.6 * C)], [58 * C, 109 * C, Math.round(42.6 * C)]);
+  lv.niches.push([5 * C, 13 * C, 46, 54], [38.5 * C, 17.6 * C, 34, 50], [101.5 * C, 37.5 * C, 40, 50]);
+  lv.pipes.push([58 * C, 109 * C, Math.round(38.4 * C)], [34 * C, 48 * C, Math.round(17.2 * C)]);
+  lv.vpipes.push([98 * C + 2, 38 * C, 46 * C]);
+  lv.tilePipes.push([3, 13, 12], [34, 47, 18], [58, 108, 36], [96, 108, 43]);
+  lv.rings.push([36, 25], [88, 46]);
+  lv.deepY = 35 * C;
+  lv.tileClear = [[89, 31, 2], [37.5, 25, 3], [89.5, 46, 3]];   // tileset look: keep props off these spots
+  // Camera zones (cells): the view is clamped to the zone the hero is in, so rooms stay framed.
+  lv.zones = [
+    { x0: 0, y0: 2, x1: 34, y1: 26 }, { x0: 33, y0: 9, x1: 49, y1: 26 }, { x0: 86, y0: 0, x1: 96, y1: 47 },
+    { x0: 47, y0: 0, x1: 95, y1: 32 }, { x0: 55, y0: 33, x1: 111, y1: 48 },
+  ];
+  lv.zoneAt = (x, y) => lv.zones.find(z => x >= z.x0 && x < z.x1 && y > z.y0 && y <= z.y1) || null;
+  lv.areaOf = (b, look) => {
+    if (look === 'tiles') {
+      if (b.y >= 35) return ['Amber Sump', 'where the rot pools'];
+      if (b.x >= 48) return ['The Outflow', 'mind the archers'];
+      return ['Rot Cistern', 'tileset preview'];
+    }
+    if (b.y >= 35) return ['Brine Cistern', 'where the salt is boiled'];
+    if (b.x >= 48) return ['The Arcade', 'mind the archers'];
+    return ['Salt Cellars', 'test level'];
+  };
 
   // Foreground silhouettes: kind, anchor cell, side ('top' hangs from above, 'bot' rises from below).
   lv.fg.push(['rope', 12, 9], ['rubble', 30, 25], ['chain', 58, 5], ['rubble', 91, 31], ['roots', 99, 36], ['chain', 44, 16]);

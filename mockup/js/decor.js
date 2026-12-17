@@ -16,12 +16,27 @@ G.paintWorld = (lv) => {
     const ell = (Math.sqrt(ex * ex + ey * ey) - 1) * Math.min(rx, ry);
     return Math.min(box, py <= yc ? ell : box);
   };
+  // Openings and pillars are indexed by cell, so big levels with many of them stay fast.
+  const cellIndex = (list, box) => {
+    const idx = new Map();
+    for (const o of list) {
+      const [x0, y0, x1, y1] = box(o);
+      for (let cy = Math.max(0, Math.floor(y0 / C)); cy <= Math.min(H - 1, Math.floor(y1 / C)); cy++) for (let cx = Math.max(0, Math.floor(x0 / C)); cx <= Math.min(W - 1, Math.floor(x1 / C)); cx++) {
+        const k = cy * W + cx; if (!idx.has(k)) idx.set(k, []); idx.get(k).push(o);
+      }
+    }
+    return idx;
+  };
+  const holeIdx = cellIndex(lv.holes, o => [o.x - 12, o.y - 12, o.x + o.w + 12, o.y + o.h + 12]);
+  const pilIdx = cellIndex(lv.pillars, p => [p.x, p.y0, p.x + p.w, p.y1]);
   const holeD = (px, py) => {
+    const near = holeIdx.get((py >> 4) * W + (px >> 4));
+    if (!near) return 1e9;
     let d = 1e9;
-    for (const o of lv.holes) d = Math.min(d, sdArch(px, py, o));
+    for (const o of near) d = Math.min(d, sdArch(px, py, o));
     return d + (G.noise(px * 0.18, py * 0.18, 9) - 0.5) * 3;
   };
-  const pillarAt = (px, py) => { for (const p of lv.pillars) if (px >= p.x && px < p.x + p.w && py >= p.y0 && py < p.y1) return p; return null; };
+  const pillarAt = (px, py) => { const near = pilIdx.get((py >> 4) * W + (px >> 4)); if (near) for (const p of near) if (px >= p.x && px < p.x + p.w && py >= p.y0 && py < p.y1) return p; return null; };
   // Distance (px) from a pixel to the nearest solid cell, searched 2 cells around.
   const distSolid = (px, py) => {
     const cx = px >> 4, cy = py >> 4;
@@ -119,8 +134,7 @@ G.paintWorld = (lv) => {
       P.px(px, y + 3, 0.3, M.stone); P.px(px, y + 4, 0.08, M.stone); P.scale(px, y + 5, 0.5); P.scale(px, y + 6, 0.7);
     }
   };
-  course(48 * C, 94 * C, Math.round(21.6 * C));
-  course(58 * C, 109 * C, Math.round(42.6 * C));
+  for (const [x0, x1, y] of lv.courses) course(x0, x1, y);
   // Arched niches with jars.
   const niche = (cx, top, w, h) => {
     const x0 = Math.round(cx - w / 2);
@@ -142,8 +156,7 @@ G.paintWorld = (lv) => {
     }
     P.rect(x - 1, fy - hgt - 1, 3, 1, 0.3, M.cloth);
   };
-  for (const [cx, top, w, h] of [[5 * C, 13 * C, 46, 54], [38.5 * C, 17.6 * C, 34, 50], [101.5 * C, 37.5 * C, 40, 50], [63 * C, 31 * C + 20, 30, 0]]) {
-    if (!h) continue;
+  for (const [cx, top, w, h] of lv.niches) {
     const n = niche(cx, top, w, h);
     jar(n.x0 + 9, n.floor, 1.1); jar(n.x0 + n.w - 10, n.floor, 0.9);
     if (w > 40) jar(n.x0 + n.w / 2, n.floor, 1.3);
@@ -162,11 +175,10 @@ G.paintWorld = (lv) => {
       if (px % 96 === 40) for (let j = -6; j < 0; j++) P.px(px, y + j, 0.45, M.iron);
     }
   };
-  pipe(58 * C, 109 * C, Math.round(38.4 * C));
-  pipe(34 * C, 48 * C, Math.round(17.2 * C));
-  // Vertical pipe feeding the furnace grates.
-  for (let py = 38 * C; py < 46 * C; py++) for (let j = 0; j < 5; j++) {
-    const px = 98 * C + 2 + j;
+  for (const [x0, x1, y] of lv.pipes) pipe(x0, x1, y);
+  // Vertical pipes (the hall's feeds the furnace grates).
+  for (const [x0, y0, y1] of lv.vpipes) for (let py = y0; py < y1; py++) for (let j = 0; j < 5; j++) {
+    const px = x0 + j;
     if (backwall(px, py)) P.px(px, py, [0.3, 0.7, 0.55, 0.38, 0.14][j], M.copper);
   }
 
@@ -225,11 +237,17 @@ G.paintWorld = (lv) => {
   }
 
   // Floor junk on ground zones. Clear space round doors, the waystone, grates, ladders and the hero start.
-  const keepClear = [];
-  keepClear.push([lv.door.x - 1, lv.door.x + lv.door.w + 1], [lv.waystone.x - 2, lv.waystone.x + 2], [lv.start.x - 2, lv.start.x + 2]);
-  for (const g of lv.grates) keepClear.push([g.x - 1, g.x + g.w + 1]);
-  for (const cr of lv.crystals) keepClear.push([cr.x - 2, cr.x + 2]);
-  const clear = x => keepClear.some(([a, b]) => x >= a && x <= b);
+  // Keep clear: [x, y, half-width] in cells round doors, waystones, chests, grates, crystals and the start.
+  const keepClear = [[lv.start.x, lv.start.y, 2]];
+  for (const d of lv.doors) keepClear.push([d.x + d.w / 2, d.y + d.h, d.w / 2 + 1]);
+  for (const s of lv.waystones) keepClear.push([s.x, s.y, 2]);
+  for (const c of lv.chests) keepClear.push([c.x, c.y, 1.5]);
+  for (const g of lv.grates) keepClear.push([g.x + g.w / 2, g.y, g.w / 2 + 1]);
+  for (const cr of lv.crystals) keepClear.push([cr.x, cr.y, 2]);
+  for (const b of lv.busy) keepClear.push(b);
+  let floorY = 0;
+  const anyFloor = lv.kind === 'hall';   // the hall clears whole columns (its look predates rooms)
+  const clear = x => keepClear.some(([a, y, r]) => Math.abs(x - a) <= r && (anyFloor || Math.abs(floorY - y) < 3));
   const barrel = (x, fy) => {
     const h = 15;
     for (let y = 0; y < h; y++) {
@@ -282,7 +300,7 @@ G.paintWorld = (lv) => {
       if (!(lv.at(cx, cy) === 0 && solid(cx, cy + 1) && !lv.sky[cy * W + cx])) { cx++; continue; }
       let ex = cx; while (ex < W && lv.at(ex, cy) === 0 && solid(ex, cy + 1)) ex++;
       if (ex - cx >= 3) {
-        let px = cx * C + 4;
+        let px = cx * C + 4; floorY = cy + 1;
         while (px < ex * C - 8) {
           const [fn, w] = rng.pick(pieces);
           const mid = px + w / 2;
@@ -403,8 +421,8 @@ G.paintWorld = (lv) => {
     }
     lights.push({ x: x0 + w / 2, y: y0 - 6, r: 120, c: [255, 120, 40], i: 1.15, flicker: 1.6 });
   }
-  {
-    const d = lv.door, x0 = d.x * C, y0 = d.y * C, w = d.w * C, h = d.h * C, cx = x0 + w / 2;
+  for (const d of lv.doors) {
+    const x0 = d.x * C, y0 = d.y * C, w = d.w * C, h = d.h * C, cx = x0 + w / 2;
     const o = { x: x0, y: y0, w, h };
     for (let y = y0 - 10; y < y0 + h; y++) for (let x = x0 - 9; x < x0 + w + 9; x++) {
       const dd = sdArch(x, y, o);
@@ -419,8 +437,8 @@ G.paintWorld = (lv) => {
     for (let k = 0; k < 2; k++) P.rect(x0 - 6 - k * 4, y0 + h - 4 + k * 0, w + 12 + k * 8, 1, 0.75, M.stone);
     lights.push({ x: cx, y: y0 + h * 0.5, r: 170, c: [90, 240, 190], i: 1.3 });
   }
-  {
-    const s = lv.waystone, px = Math.round(s.x * C), py = s.y * C;
+  for (const s of lv.waystones) {
+    const px = Math.round(s.x * C), py = s.y * C;
     P.rect(px - 12, py - 4, 24, 4, 0.55, M.stone); P.rect(px - 12, py - 4, 24, 1, 0.8, M.stone); P.rect(px - 10, py - 7, 20, 3, 0.48, M.stone);
   }
 

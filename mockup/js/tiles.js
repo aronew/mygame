@@ -35,7 +35,7 @@ G.tileWorld = (lv, base) => {
   // ---------- 1. back wall: 32x32 seamless brick blocks, cobble in the cistern ----------
   const blocks = [[64, 0], [96, 0], [64, 32], [96, 32]];
   for (let by = 0; by < PH; by += 32) for (let bx = 0; bx < PW; bx += 32) {
-    const r = hash(bx / 32, by / 32, 7), deep = by >= 35 * C;
+    const r = hash(bx / 32, by / 32, 7), deep = by >= lv.deepY;
     const k = deep ? (r < 0.45 ? 2 : r < 0.85 ? 0 : 3) : (r < 0.72 ? 0 : r < 0.9 ? 1 : r < 0.97 ? 2 : 3);
     c.drawImage(ter, blocks[k][0], blocks[k][1], 32, 32, bx, by, 32, 32);
   }
@@ -114,10 +114,8 @@ G.tileWorld = (lv, base) => {
     c.fillStyle = 'rgba(8,5,8,0.4)'; c.fillRect(p.x + p.w - 5, p.y0, 4, p.y1 - p.y0);
     for (let y = p.y0 + 56; y < p.y1 - 40; y += 96) { c.fillStyle = '#2a1c26'; c.fillRect(p.x - 1, y, p.w + 2, 4); c.fillStyle = '#69534b'; c.fillRect(p.x - 1, y, p.w + 2, 1); }
   }
-  const pipeRuns = [[3, 13, 12], [34, 47, 18], [58, 108, 36], [96, 108, 43]];
-  for (const [x0, x1, y] of pipeRuns) for (let x = x0; x <= x1; x++) if (!solid(x, y)) tile((x - x0) % 6 === 3 ? 37 : 36, x * C, y * C);
-  prop(4, 0, 48, 32, 36 * C, 25 * C - 32);
-  prop(4, 0, 48, 32, 88 * C, 46 * C - 32);
+  for (const [x0, x1, y] of lv.tilePipes) for (let x = x0; x <= x1; x++) if (!solid(x, y)) tile((x - x0) % 6 === 3 ? 37 : 36, x * C, y * C);
+  for (const [x, y] of lv.rings) prop(4, 0, 48, 32, x * C, y * C - 32);
 
   // ---------- 5. lights and props: torches, vials, vats, crates ----------
   for (const [x, y] of lv.lamps) {
@@ -133,12 +131,19 @@ G.tileWorld = (lv, base) => {
     lights.push({ x: g.x * C + 16, y: g.y * C - 22, r: 130, c: [255, 170, 60], i: 1.1, flicker: 0.8 });
   }
   {
-    const clear = [[lv.start.x, 3], [lv.waystone.x, 3], [lv.door.x + 1.5, 4], [89, 2], [36 + 1.5, 3], [88 + 1.5, 3]];
-    for (const g of lv.grates) clear.push([g.x + 1, 2]);
-    for (const k of lv.crystals) clear.push([k.x, 1.5]);
+    // [x, floor y, half-width] in cells; the hall clears whole columns, generated levels near the floor only.
+    const clear = [[lv.start.x, lv.start.y, 3]];
+    for (const s of lv.waystones) clear.push([s.x, s.y, 3]);
+    for (const d of lv.doors) clear.push([d.x + d.w / 2, d.y + d.h, d.w / 2 + 2.5]);
+    for (const k of lv.chests) clear.push([k.x, k.y, 2]);
+    for (const g of lv.grates) clear.push([g.x + 1, g.y, 2]);
+    for (const k of lv.crystals) clear.push([k.x, k.y, 1.5]);
+    for (const b of lv.tileClear || []) clear.push(b);
+    for (const b of lv.busy) clear.push(b);
+    const anyRow = lv.kind === 'hall';
     for (let cy = 1; cy < H - 1; cy++) for (let cx = 1; cx < W - 1; cx++) {
       if (lv.at(cx, cy) !== 0 || !solid(cx, cy + 1)) continue;
-      if (clear.some(([x, r]) => Math.abs(cx + 0.5 - x) < r && Math.abs(cy - 30) < 30)) continue;
+      if (clear.some(([x, y, r]) => Math.abs(cx + 0.5 - x) < r && (anyRow || Math.abs(cy + 1 - y) < 3))) continue;
       const r = hash(cx, cy, 17);
       if (r < 0.06) { prop(1, 0, 16, 16, cx * C, cy * C); if (r < 0.025 && lv.at(cx, cy - 1) === 0) prop(1, 0, 16, 16, cx * C + 1, cy * C - 14); }
       else if (r < 0.085) prop(1, 1, 16, 16, cx * C, cy * C);
@@ -146,8 +151,7 @@ G.tileWorld = (lv, base) => {
   }
 
   // ---------- 6. exit: a void doorway between two stone pillars ----------
-  {
-    const d = lv.door;
+  for (const d of lv.doors) {
     for (let y = d.y; y < d.y + d.h; y++) for (let x = d.x; x < d.x + d.w; x++) tile(47, x * C, y * C);
     for (const px of [d.x - 1, d.x + d.w]) for (let y = d.y; y < d.y + d.h; y++) {
       if (y === d.y) tile(45, px * C, y * C);
@@ -161,8 +165,8 @@ G.tileWorld = (lv, base) => {
     e.fillStyle = g; e.fillRect(d.x * C, d.y * C, d.w * C, d.h * C);
     lights.push({ x: cx, y: cy, r: 170, c: [110, 240, 140], i: 1.25 });
   }
-  {
-    const s = lv.waystone, px = Math.round(s.x * C), py = s.y * C;
+  for (const s of lv.waystones) {
+    const px = Math.round(s.x * C), py = s.y * C;
     c.fillStyle = '#2a1c26'; c.fillRect(px - 13, py - 8, 26, 8);
     c.fillStyle = '#483639'; c.fillRect(px - 12, py - 4, 24, 4); c.fillRect(px - 10, py - 7, 20, 3);
     c.fillStyle = '#735b52'; c.fillRect(px - 12, py - 4, 24, 1); c.fillRect(px - 10, py - 7, 20, 1);

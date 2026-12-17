@@ -7,7 +7,9 @@ G.game = {
     this.mobs = lv.mobs.map(([k, x, y], i) => new G.Mob(k, x + 0.5, y, i));
     this.shots = [];
     this.lanterns = lv.lanterns.map((l, i) => ({ ax: l.x * G.CELL, ay: l.y * G.CELL, len: l.len * G.CELL, ph: i * 1.7, lx: 0, ly: 0, v: 0, a: 0 }));
-    this.waystone = { x: lv.waystone.x, y: lv.waystone.y, lit: false };
+    this.waystones = lv.waystones.map(w => ({ x: w.x, y: w.y, lit: false }));
+    this.chests = lv.chests.map(k => ({ x: k.x, y: k.y, kind: k.kind, open: false, t: 0, hit: 0 }));
+    this.visited = new Set(); this.mapOpen = false;
     this.respawnAt = { x: lv.start.x, y: lv.start.y };
     this.cam = { x: 0, y: 0, px: 0, py: 0, look: 0 };
     this.snapCam();
@@ -15,29 +17,18 @@ G.game = {
     this.seenAreas = new Set(); this.banner = null;
     G.fx.reset();
   },
-  areaOf(b) {
-    if (G.look === 'tiles') {
-      if (b.y >= 35) return ['Amber Sump', 'where the rot pools'];
-      if (b.x >= 48) return ['The Outflow', 'mind the archers'];
-      return ['Rot Cistern', 'tileset preview'];
-    }
-    if (b.y >= 35) return ['Brine Cistern', 'where the salt is boiled'];
-    if (b.x >= 48) return ['The Arcade', 'mind the archers'];
-    return ['Salt Cellars', 'test level'];
-  },
+  areaOf(b) { return G.lv.areaOf(b, G.look); },
+  get litWay() { return this.waystones.some(w => w.lit); },
   snapCam() {
     const h = this.hero.b, c = this.cam;
     c.x = c.px = this.camTarget().x; c.y = c.py = this.camTarget().y;
   },
-  // Camera zones (cells): the view is clamped to the zone the hero is in, so rooms stay framed.
-  zones: [
-    { x0: 0, y0: 2, x1: 34, y1: 26 }, { x0: 33, y0: 9, x1: 49, y1: 26 }, { x0: 86, y0: 0, x1: 96, y1: 47 },
-    { x0: 47, y0: 0, x1: 95, y1: 32 }, { x0: 55, y0: 33, x1: 111, y1: 48 },
-  ],
+  // Camera: the view is clamped to the zone the hero is in (the hall's hand-set zones, or each
+  // generated room's open area), so rooms stay framed.
   camTarget() {
     const h = this.hero.b, c = this.cam, C = G.CELL, lv = G.lv, W = G.W, H = G.H;
     let x = h.x * C + c.look - W / 2, y = h.y * C - H * 0.64;
-    const z = this.zones.find(z => h.x >= z.x0 && h.x < z.x1 && h.y > z.y0 && h.y <= z.y1);
+    const z = lv.zoneAt(h.x, h.y);
     if (z) {
       const zx0 = z.x0 * C, zx1 = z.x1 * C, zy0 = z.y0 * C, zy1 = z.y1 * C;
       x = zx1 - zx0 <= W ? (zx0 + zx1) / 2 - W / 2 : G.clamp(x, zx0, zx1 - W);
@@ -46,7 +37,7 @@ G.game = {
     return { x: G.clamp(x, 0, lv.pw - W), y: G.clamp(y, 0, lv.ph - H) };
   },
   step(dt) {
-    if (this.paused || this.done) return;
+    if (this.paused || this.done || this.mapOpen) return;
     G.t += dt; this.time += dt;
     const h = this.hero;
     h.update(dt);
@@ -67,21 +58,35 @@ G.game = {
     c.x += (t.x - c.x) * 0.11;
     c.y += (t.y - c.y) * (h.b.dy > 0.2 ? 0.22 : 0.08);
     // Triggers.
-    const hb = h.b, ws = this.waystone;
-    if (!ws.lit && Math.abs(hb.x - ws.x) < 1.6 && Math.abs(hb.y - ws.y) < 2) {
+    const hb = h.b;
+    for (const ws of this.waystones) if (!ws.lit && Math.abs(hb.x - ws.x) < 1.6 && Math.abs(hb.y - ws.y) < 2) {
       ws.lit = true; this.respawnAt = { x: ws.x, y: ws.y }; h.flasks = h.maxFlasks;
       G.audio.play('way'); G.fx.glowBurst(ws.x * G.CELL, (ws.y - 1.4) * G.CELL, 30, [255, 170, 80]);
       this.banner = { text: 'Waystone lit', sub: 'flasks refilled, you will rise here', t: 0 };
     }
-    const d = G.lv.door;
-    if (hb.x > d.x + 0.8 && hb.x < d.x + d.w - 0.8 && hb.y > d.y && hb.y <= d.y + d.h + 0.01 && h.state !== 'dead') {
+    for (const k of this.chests) {
+      if (k.open) { k.t += dt; continue; }
+      k.hit = Math.max(0, k.hit - dt);
+      if (k.kind === 'fountain' && Math.abs(hb.x - k.x) < 1.4 && Math.abs(hb.y - k.y) < 2) this.openChest(k);
+    }
+    for (const d of G.lv.doors) if (hb.x > d.x + 0.4 && hb.x < d.x + d.w - 0.4 && hb.y > d.y && hb.y <= d.y + d.h + 0.01 && h.state !== 'dead') {
       this.done = true; G.audio.play('door');
     }
-    const [area, sub] = this.areaOf(hb);
-    if (!this.seenAreas.has(area)) { this.seenAreas.add(area); this.banner = { text: area, sub, t: 0 }; }
+    if (G.lv.roomAt) { const r = G.lv.roomAt(hb.x, hb.y); if (r) this.visited.add(r.uid); }
+    const ar = this.areaOf(hb);
+    if (ar && !this.seenAreas.has(ar[0])) { this.seenAreas.add(ar[0]); this.banner = { text: ar[0], sub: ar[1], t: 0 }; }
     if (this.banner) this.banner.t += dt;
     this.moved += Math.abs(hb.x - hb.px);
     if (this.moved > 14) this.hintT = Math.max(0, this.hintT - dt);
+  },
+  // A chest opens when struck (fountains on touch): a flask back, some life, a burst of light.
+  openChest(k) {
+    const h = this.hero, C = G.CELL;
+    k.open = true; k.t = 0;
+    if (k.kind === 'fountain') { h.flasks = h.maxFlasks; h.hp = h.maxHp; this.banner = { text: 'Fountain', sub: 'life and flasks restored', t: 0 }; }
+    else if (k.kind === 'cursed') { h.flasks = h.maxFlasks; this.banner = { text: 'Cursed chest', sub: 'flasks refilled (the curse is not in yet)', t: 0 }; }
+    else { h.flasks = Math.min(h.maxFlasks, h.flasks + 1); h.hp = Math.min(h.maxHp, h.hp + 25); this.banner = { text: 'Chest', sub: 'a flask and some life', t: 0 }; }
+    G.audio.play('way'); G.fx.glowBurst(k.x * C, (k.y - 0.6) * C, 34, k.kind === 'cursed' ? [200, 110, 255] : [255, 200, 90]); G.fx.shake(0.15);
   },
   respawn() {
     const h = this.hero, kills = h.kills, hits = h.hitsTaken;
